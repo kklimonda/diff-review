@@ -159,6 +159,58 @@ The repository has two commits and a dirty worktree touching two files."
                                    (diff-review--review-buffer))))
          sidebar)))
 
+;;;; The overview
+
+(ert-deftest diff-review-test-overview-faces-survive-font-lock ()
+  (diff-review-test--with-repo
+    (diff-review-test--open repo)
+    (diff-review--add-comment "src/b.txt" '(1 . 1) nil "Why?")
+    (dolist (buffer (list (current-buffer) diff-review--sidebar))
+      (with-current-buffer buffer
+        (font-lock-set-defaults)
+        (font-lock-fontify-region (point-min) (point-max))
+        (goto-char (point-min))
+        (when (derived-mode-p 'diff-review-mode)
+          (should (eq (get-text-property (point) 'face) 'diff-review-title))
+          (search-forward "+2")
+          (should (eq (get-text-property (1- (point)) 'face) 'diff-indicator-added)))
+        (search-forward "src/")
+        (should (eq (get-text-property (1- (point)) 'face) 'diff-review-directory))
+        (search-forward "M b.txt")
+        (should (eq (get-text-property (match-beginning 0) 'face) 'diff-review-file-changed))))
+    (search-forward "src/b.txt:1")
+    (should (eq (get-text-property (1- (point)) 'face) 'diff-review-comment-location))))
+
+(ert-deftest diff-review-test-overview-width ()
+  "Each window fits independently, and the margins belong only to the overview."
+  (diff-review-test--with-repo
+    (let ((diff-review-sidebar nil)
+          (diff-review-overview-max-width 31)
+          (main (selected-window)))
+      (diff-review-test--open repo)
+      (diff-review--fit-overview main)
+      (should (= (window-body-width main) 31))
+      (pcase-let ((`(,left . ,right) (window-margins main)))
+        (should (<= (abs (- left right)) 1)))
+      (let ((other (split-window-right 25)))
+        (diff-review--fit-overview main)
+        (diff-review--fit-overview other)
+        (should (equal (window-margins main) '(nil)))
+        (should (= (window-body-width other) 31))
+        (delete-window other))
+      (diff-review--fit-overview main)
+      (diff-review-next-file)
+      (diff-review--follow)
+      (should (equal (window-margins main) '(nil)))
+      (should-not (window-parameter main 'min-margins))
+      (diff-review-overview)
+      (with-current-buffer (window-buffer main)
+        (diff-review--fit-overview main)
+        (should (= (window-body-width main) 31))
+        (let ((diff-review-overview-max-width nil))
+          (diff-review-refresh)
+          (should (equal (window-margins main) '(nil))))))))
+
 ;;;; The sidebar is the review window's atomic partner
 
 (ert-deftest diff-review-test-sidebar-inside-the-cell ()
