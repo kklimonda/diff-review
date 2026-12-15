@@ -2264,7 +2264,8 @@ RESET starts from the first hunk of the file."
 
 (defvar-keymap diff-review-file-command-map
   :doc "The commands of `diff-review-file-mode', under `diff-review-command-prefix'."
-  :repeat t
+  ;; These commands also run in, or return to, buffers with their own keys.
+  :repeat (:exit (diff-review-overview diff-review-quit diff-review-toggle-sidebar))
   "n" #'diff-review-next-hunk
   "p" #'diff-review-previous-hunk
   "v" #'diff-review-viewed-and-next

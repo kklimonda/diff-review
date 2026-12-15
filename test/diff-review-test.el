@@ -541,16 +541,24 @@ TEXT defaults to changes at lines 2 and 4."
          (= (line-number-at-pos) line))))
 
 (ert-deftest diff-review-test-prefix-once-with-repeat-mode ()
-  "With `repeat-mode' on, the prefix starts a run of file keys."
+  "File keys repeat after the prefix but never take over outside a file."
   (should (eq (get 'diff-review-next-hunk 'repeat-map) 'diff-review-file-command-map))
   (diff-review-test--with-repo
-    (diff-review-test--at-a repo)
-    (let ((was repeat-mode))
+    (let ((was repeat-mode)
+          (original (key-binding "n")))
+      (diff-review-test--at-a repo)
       (unwind-protect
-          (progn (repeat-mode 1)
-                 (execute-kbd-macro (kbd (concat diff-review-command-prefix " n n"))))
-        (repeat-mode (if was 1 -1))))
-    (should (diff-review-test--at "a.txt" 4))))
+          (progn
+            (repeat-mode 1)
+            (execute-kbd-macro (kbd (concat diff-review-command-prefix " n n")))
+            (should (diff-review-test--at "a.txt" 4))
+            (execute-kbd-macro (kbd (concat diff-review-command-prefix " p l")))
+            (should (eq (key-binding "n") #'diff-review-next-file))
+            (execute-kbd-macro "t")
+            (should (eq (key-binding "n") #'diff-review-next-file))
+            (execute-kbd-macro "q")
+            (should (eq (key-binding "n") original)))
+        (repeat-mode (if was 1 -1))))))
 
 (ert-deftest diff-review-test-hunks-answer-to-next-error ()
   "M-g n and M-g p walk hunks, across files; the review's end restores the function."
