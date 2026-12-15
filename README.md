@@ -130,7 +130,7 @@ Every setting has a conventional default; these are the ones worth knowing:
   :vc (:url "https://github.com/xiaoxinghu/diff-review" :rev :newest)
   :custom
   (diff-review-command-prefix "C-c r") ; the file commands' prefix; nil binds none
-  (diff-review-overview-max-width 100) ; center the overview at most this wide, nil for full width
+  (diff-review-stats-column 32)        ; align +/- counts here, or 0 for one space after each name
   (diff-review-sidebar-side 'right)    ; or 'left
   (diff-review-sidebar-width 40)       ; columns a review starts with; drag to resize
   (diff-review-sidebar nil)            ; start with the sidebar hidden; `t' shows it

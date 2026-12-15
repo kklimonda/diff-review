@@ -126,9 +126,11 @@ The header line the buffer had comes back when the review ends."
   "Whether the review's file header ends with hints for its keys."
   :type 'boolean)
 
-(defcustom diff-review-overview-max-width 100
-  "Maximum width of the centered overview in columns, or nil for full width."
-  :type '(choice (integer :tag "Columns") (const :tag "Full width" nil)))
+(defcustom diff-review-stats-column 32
+  "Column for the added and removed counts in the overview's file tree.
+After a longer name, leave one space.  Set to zero for one space
+after every name.  The sidebar always aligns counts to its right edge."
+  :type 'natnum)
 
 (defcustom diff-review-sidebar t
   "Whether a review starts with its sidebar shown."
@@ -747,11 +749,22 @@ then the thread is outdated, as a pull request page says."
                   'face 'diff-review-comment-author))))
 
 (defun diff-review--stats (files &optional mark)
-  "The added and removed counts of FILES, after MARK, against the right edge."
-  (let ((stats (concat mark (diff-review--counts (diff-review--sum files :added)
-                                                 (diff-review--sum files :removed)))))
-    (concat (propertize " " 'display `(space :align-to (- right ,(1+ (string-width stats)))))
-            stats)))
+  "Align the added and removed counts of FILES, preceded by MARK."
+  (let* ((counts (diff-review--counts (diff-review--sum files :added)
+                                     (diff-review--sum files :removed)))
+         (stats (concat mark counts))
+         (width (string-width stats))
+         (column (- diff-review-stats-column (string-width (or mark "")))))
+    (if (derived-mode-p 'diff-review-sidebar-mode)
+        (concat (propertize " " 'display `(space :align-to (- right ,(1+ width)))) stats)
+      ;; Keep one real space: the alignment space vanishes after a long name.
+      (concat " "
+              (when (> column 0)
+                (propertize " " 'display
+                            `(when (> (window-body-width (get-buffer-window object))
+                                      ,(+ column width))
+                               space :align-to ,column)))
+              stats))))
 
 (defvar-keymap diff-review-file-line-map
   :doc "Keymap on a file's line in a list: a click shows the file."
@@ -902,27 +915,6 @@ in a section of its own."
   (dolist (window (get-buffer-window-list nil nil t))
     (set-window-point window (point))))
 
-(defconst diff-review--min-margins (cons 0 0)
-  "Allow a split to reclaim the overview margins, even in a very wide window.")
-
-(defun diff-review--fit-overview (window)
-  "Center the overview in WINDOW without narrowing the window itself."
-  ;; A split can inherit margins wider than the new window's entire body.
-  (when (zerop (window-body-width window))
-    (set-window-margins window nil nil))
-  (pcase-let* ((`(,left . ,right) (window-margins window))
-               (width (+ (window-body-width window) (or left 0) (or right 0)))
-               (extra (- width (or diff-review-overview-max-width width)))
-               (minimum (window-parameter window 'min-margins)))
-    (cond
-     ((and minimum (not (eq minimum diff-review--min-margins))) nil)
-     ((> extra 0)
-      (set-window-parameter window 'min-margins diff-review--min-margins)
-      (set-window-margins window (/ extra 2) (- extra (/ extra 2))))
-     (minimum
-      (set-window-parameter window 'min-margins nil)
-      (set-window-margins window left-margin-width right-margin-width)))))
-
 (defun diff-review--render ()
   "Redraw the overview.  The review buffer must be current."
   (let ((inhibit-read-only t)
@@ -945,7 +937,6 @@ in a section of its own."
       (diff-review--insert-files)
       (diff-review--insert-comments))
     (set-buffer-modified-p nil)
-    (mapc #'diff-review--fit-overview (get-buffer-window-list nil nil t))
     (diff-review--goto-current)))
 
 (defun diff-review--render-all ()
@@ -1183,7 +1174,6 @@ and \\[diff-review-toggle-sidebar] shows or hides the sidebar.
   ;; Local: a commit on the branch is noticed when the overview is shown or selected.
   (add-hook 'window-selection-change-functions #'diff-review--check-tip nil t)
   (add-hook 'window-buffer-change-functions #'diff-review--check-tip nil t)
-  (add-hook 'window-size-change-functions #'diff-review--fit-overview nil t)
   ;; Global, so they live only while there is a review: see `diff-review--close'.
   (add-hook 'window-buffer-change-functions #'diff-review--follow)
   (add-hook 'find-file-hook #'diff-review--protect)
@@ -1221,8 +1211,6 @@ Windows showing its files go back to what they showed before; buffers
 showing a revision of a file are killed, as is the throwaway worktree.
 The last review to go takes `diff-review--follow' off the window hook."
   (let ((review (current-buffer)))
-    (let ((diff-review-overview-max-width nil))
-      (mapc #'diff-review--fit-overview (get-buffer-window-list nil nil t)))
     (mapc #'diff-review--drop (diff-review--file-buffers))
     (when (buffer-live-p diff-review--sidebar)
       (kill-buffer diff-review--sidebar))
@@ -1361,10 +1349,6 @@ Runs after a window of FRAME changes buffer."
   (dolist (window (window-list (if (framep frame) frame (selected-frame)) 'no-minibuffer))
     (when (window-live-p window)        ; not deleted earlier in this loop
       (with-current-buffer (window-buffer window)
-        ;; Unlike the margins, their minimum survives a buffer switch.
-        (when (and (not (derived-mode-p 'diff-review-mode))
-                   (eq (window-parameter window 'min-margins) diff-review--min-margins))
-          (set-window-parameter window 'min-margins nil))
         (if (derived-mode-p 'diff-review-sidebar-mode)
             (let ((main (window-parameter window 'diff-review-main)))
               (unless (and (window-live-p main)
