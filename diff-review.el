@@ -535,13 +535,15 @@ Returns t, as `write-contents-functions' expects."
   "Non-nil when FILE was marked viewed at its current contents."
   (equal (gethash (plist-get file :path) diff-review--viewed) (plist-get file :hash)))
 
-(defun diff-review--set-viewed (file flag)
-  "Mark FILE viewed at its current contents when FLAG, else unmark it, and write."
+(defun diff-review--set-viewed (files flag)
+  "Mark FILES viewed at their current contents when FLAG, else unmark them.
+FILES is a file or a list of them; the review file is written once."
   (unless (verify-visited-file-modtime)   ; someone else wrote it: take theirs first
     (diff-review--revert))
-  (if flag
-      (puthash (plist-get file :path) (plist-get file :hash) diff-review--viewed)
-    (remhash (plist-get file :path) diff-review--viewed))
+  (dolist (file (if (keywordp (car files)) (list files) files))
+    (if flag
+        (puthash (plist-get file :path) (plist-get file :hash) diff-review--viewed)
+      (remhash (plist-get file :path) diff-review--viewed)))
   (diff-review--write))
 
 ;;;; Comments
@@ -1055,28 +1057,72 @@ A comment on the review as a whole is drawn here, so it folds too."
                        return j)))
       (if i (diff-review--open i) (message "Every file is viewed")))))
 
+(defun diff-review--visible-file-from (pos)
+  "The start of the first visible file's line at or after POS, or nil."
+  (while (and pos (or (null (get-text-property pos 'diff-review-index))
+                      (invisible-p pos)))
+    (setq pos (next-single-property-change pos 'diff-review-index)))
+  pos)
+
 (defun diff-review--goto-file-after (i)
   "Put point on the first visible file's line after file I's, or on I's.
 The current buffer is a freshly rendered list."
   (when-let* ((pos (text-property-any (point-min) (point-max) 'diff-review-index i)))
-    (let ((next pos))
-      (while (and (setq next (next-single-property-change next 'diff-review-index))
-                  (or (null (get-text-property next 'diff-review-index))
-                      (invisible-p next))))
-      (goto-char (or next pos)))))
+    (goto-char (or (diff-review--visible-file-from
+                    (next-single-property-change pos 'diff-review-index))
+                   pos))))
+
+(defun diff-review--dir-at-point ()
+  "The directory section on this line of a list, or nil."
+  (and (derived-mode-p 'magit-section-mode)
+       (when-let* ((section (magit-current-section)))
+         (and (eq (oref section type) 'diff-review-dir)
+              (= (line-beginning-position)
+                 (save-excursion (goto-char (oref section start)) (line-beginning-position)))
+              section))))
+
+(defun diff-review--section-files (section)
+  "The indices of the files under SECTION, in the list's order."
+  (if (eq (oref section type) 'diff-review-file)
+      (list (oref section value))
+    (mapcan #'diff-review--section-files (oref section children))))
+
+(defun diff-review--toggle-dir-viewed (section)
+  "Toggle the viewed marks of the files under directory SECTION, then move past it.
+Every file is unmarked when all are viewed, else all are marked.  Point
+goes to the first visible file after the directory, or stays on it."
+  (let ((line (line-number-at-pos))
+        (indices (diff-review--section-files section)))
+    (diff-review--in-review
+      (let* ((files (mapcar #'diff-review--file indices))
+             (flag (not (seq-every-p #'diff-review--viewed-p files))))
+        (diff-review--set-viewed files flag)
+        (diff-review--render-all)
+        (message "%s %d file%s" (if flag "Viewed" "Unviewed")
+                 (length files) (if (cdr files) "s" ""))))
+    (goto-char (point-min))             ; marks change faces, not lines
+    (forward-line (1- line))
+    (when-let* ((dir (diff-review--dir-at-point))
+                (next (diff-review--visible-file-from (oref dir end))))
+      (goto-char next))))
 
 (defun diff-review-toggle-viewed ()
   "Toggle the viewed mark of the file at point, or of the file shown.
 On a file's line in a list, point then moves to the next visible file,
-or stays on that file when it is the last."
+or stays on that file when it is the last.  On a directory's line, every
+file under it is marked, or unmarked when all are viewed, and point
+moves past the directory the same way."
   (interactive)
-  (let ((i (diff-review--index-at-point)))
-    (diff-review--in-review
-      (let ((file (or (diff-review--file (or i diff-review--index))
-                      (user-error "No file to mark"))))
-        (diff-review--set-viewed file (not (diff-review--viewed-p file)))
-        (diff-review--render-all)))
-    (when i (diff-review--goto-file-after i))))
+  (let ((i (diff-review--index-at-point))
+        (dir (diff-review--dir-at-point)))
+    (if (and dir (not i))
+        (diff-review--toggle-dir-viewed dir)
+      (diff-review--in-review
+        (let ((file (or (diff-review--file (or i diff-review--index))
+                        (user-error "No file to mark"))))
+          (diff-review--set-viewed file (not (diff-review--viewed-p file)))
+          (diff-review--render-all)))
+      (when i (diff-review--goto-file-after i)))))
 
 (defun diff-review-refresh ()
   "Reread the file and rescan the diff.
