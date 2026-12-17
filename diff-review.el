@@ -1046,15 +1046,28 @@ A comment on the review as a whole is drawn here, so it folds too."
                        return j)))
       (if i (diff-review--open i) (message "Every file is viewed")))))
 
+(defun diff-review--goto-file-after (i)
+  "Put point on the first visible file's line after file I's, or on I's.
+The current buffer is a freshly rendered list."
+  (when-let* ((pos (text-property-any (point-min) (point-max) 'diff-review-index i)))
+    (let ((next pos))
+      (while (and (setq next (next-single-property-change next 'diff-review-index))
+                  (or (null (get-text-property next 'diff-review-index))
+                      (invisible-p next))))
+      (goto-char (or next pos)))))
+
 (defun diff-review-toggle-viewed ()
-  "Toggle the viewed mark of the file at point, or of the file shown."
+  "Toggle the viewed mark of the file at point, or of the file shown.
+On a file's line in a list, point then moves to the next visible file,
+or stays on that file when it is the last."
   (interactive)
   (let ((i (diff-review--index-at-point)))
     (diff-review--in-review
       (let ((file (or (diff-review--file (or i diff-review--index))
                       (user-error "No file to mark"))))
         (diff-review--set-viewed file (not (diff-review--viewed-p file)))
-        (diff-review--render-all)))))
+        (diff-review--render-all)))
+    (when i (diff-review--goto-file-after i))))
 
 (defun diff-review-refresh ()
   "Reread the file and rescan the diff.
