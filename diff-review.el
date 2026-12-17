@@ -1148,6 +1148,18 @@ The threads say which; the verdict holds until the head moves past that commit."
   (diff-review--show-in-main (or (diff-review--review-buffer)
                                  (user-error "Not in a review"))))
 
+(defun diff-review-close-file ()
+  "Close this file's buffer and show the overview in its window.
+A file with unsaved edits is only taken out of the review."
+  (interactive)
+  (let ((buffer (current-buffer)))
+    (unless (bound-and-true-p diff-review-file-mode)
+      (user-error "Not in a file under review"))
+    (diff-review--in-review
+      (diff-review--show-in-main (current-buffer))
+      (cl-pushnew buffer diff-review--created)   ; closing it is asked for
+      (diff-review--drop buffer))))
+
 (defun diff-review-quit ()
   "End the review: its buffer, sidebar and decorations go, as does what it showed."
   (interactive)
@@ -2375,7 +2387,8 @@ RESET starts from the first hunk of the file."
 (defvar-keymap diff-review-file-command-map
   :doc "The commands of `diff-review-file-mode', under `diff-review-command-prefix'."
   ;; These commands also run in, or return to, buffers with their own keys.
-  :repeat (:exit (diff-review-overview diff-review-quit diff-review-toggle-sidebar))
+  :repeat (:exit (diff-review-overview diff-review-close-file diff-review-quit
+                  diff-review-toggle-sidebar))
   "n" #'diff-review-next-hunk
   "p" #'diff-review-previous-hunk
   "v" #'diff-review-viewed-and-next
@@ -2390,6 +2403,7 @@ RESET starts from the first hunk of the file."
   "P" #'diff-review-previous-comment
   "t" #'diff-review-toggle-sidebar
   "l" #'diff-review-overview
+  "k" #'diff-review-close-file
   "q" #'diff-review-quit)
 
 (defvar diff-review-file-mode-map (make-sparse-keymap)
@@ -2422,7 +2436,8 @@ hunks, across files.  \\[diff-review-viewed-and-next] marks the file viewed and
 moves on, \\[diff-review-toggle-focus] folds the unchanged lines,
 \\[diff-review-toggle-inline-removed] hides the removed lines,
 \\[diff-review-toggle-sidebar] shows or hides the sidebar,
-\\[diff-review-overview] goes back to the overview and
+\\[diff-review-overview] goes back to the overview,
+\\[diff-review-close-file] closes the file and goes back to it, and
 \\[diff-review-quit] ends the review.
 \\[diff-review-comment] comments on the region or the line, \\[diff-review-reply] replies to the
 thread at point, \\[diff-review-toggle-resolved] resolves it, \\[diff-review-delete-comment] deletes it,
