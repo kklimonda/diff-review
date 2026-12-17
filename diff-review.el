@@ -113,6 +113,13 @@ not move an existing review."
   "Whether to show removed lines inline, above where they were."
   :type 'boolean)
 
+(defcustom diff-review-read-only t
+  "Whether a file under review is read-only until the review ends.
+A real file of a checkout is shown when it matches the head, and an edit
+there would not line up with the hunks and decorations.  The state the
+buffer had comes back when the review ends."
+  :type 'boolean)
+
 (defcustom diff-review-file-header t
   "The header line of a file under review.
 t shows the review's header, nil leaves the buffer's header line alone,
@@ -2373,6 +2380,8 @@ the prefix is needed once, for a run of these keys.
         (add-hook 'post-command-hook #'diff-review--track-threads nil t)
         (add-hook 'change-major-mode-hook #'diff-review--before-major-mode nil t)
         (diff-review--set 'next-error-function #'diff-review--next-error)
+        (when diff-review-read-only
+          (diff-review--set 'buffer-read-only t))
         (when diff-review-file-header
           (diff-review--set 'header-line-format
                             `(:eval (funcall ',(if (functionp diff-review-file-header)
