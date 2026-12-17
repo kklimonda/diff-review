@@ -235,6 +235,8 @@ Without a background of its own, it takes `diff-review-comment's.")
 ;; In a file buffer or the sidebar.
 (defvar-local diff-review--review nil "The review buffer this buffer belongs to.")
 (defvar-local diff-review--file-path nil "In a file buffer, the path of its file in the review.")
+(defvar-local diff-review--created nil
+  "In the review buffer, the file buffers it opened, which go when it leaves them.")
 (defvar-local diff-review--hunks nil
   "In a file buffer, its hunks: plists with :line, :count and :removed.")
 (defvar-local diff-review--overlays nil "In a file buffer, its review overlays.")
@@ -1228,7 +1230,8 @@ Windows showing the review go back to what they showed before it."
 (defun diff-review--end ()
   "End the review in the current buffer: its files' decorations and its sidebar.
 Windows showing its files go back to what they showed before; buffers
-showing a revision of a file are killed, as is the throwaway worktree.
+the review opened, or showing a revision of a file, are killed, as is
+the throwaway worktree.
 The last review to go takes `diff-review--follow' off the window hook."
   (let ((review (current-buffer)))
     (mapc #'diff-review--drop (diff-review--file-buffers))
@@ -1591,27 +1594,37 @@ The review buffer must be current."
 
 (defun diff-review--drop (buffer)
   "Take file BUFFER out of the review; its windows show what they did before.
-A real file stays, as the user's, and so does a file of the throwaway
-worktree with unsaved edits, which keep the worktree too; a revision
-buffer, or a throwaway's file as it was, is killed.  The review buffer
-must be current."
-  (let ((worktree diff-review--worktree))
+A real file the user had open stays, as theirs, and so does any file
+with unsaved edits, which in the throwaway worktree keep the worktree
+too; a buffer the review opened, a revision buffer and a throwaway's
+file as it was are killed.  The review buffer must be current."
+  (let ((worktree diff-review--worktree)
+        (created (memq buffer diff-review--created)))
+    (setq diff-review--created (delq buffer diff-review--created))
     (with-current-buffer buffer
       (diff-review--leave
        buffer
        (lambda ()
          (if (and buffer-file-name
                   (or (buffer-modified-p)
-                      (not (and worktree (file-in-directory-p buffer-file-name worktree)))))
+                      (not (or created
+                               (and worktree (file-in-directory-p buffer-file-name worktree))))))
              (diff-review-file-mode -1)
            (kill-buffer)))))))
 
 (defun diff-review--file-buffer (file)
   "The buffer that shows FILE as the review has it, made or brought up to date.
+A buffer made here is the review's, to kill when it leaves the file.
 The review buffer must be current."
-  (cond ((equal (plist-get file :status) "D") (diff-review--blob-for file))
-        (diff-review--head (diff-review--head-buffer file))
-        (t (find-file-noselect (expand-file-name (plist-get file :path) diff-review--root)))))
+  (let* ((before (buffer-list))
+         (buffer (cond ((equal (plist-get file :status) "D") (diff-review--blob-for file))
+                       (diff-review--head (diff-review--head-buffer file))
+                       (t (find-file-noselect
+                           (expand-file-name (plist-get file :path) diff-review--root))))))
+    (unless (memq buffer before)
+      (push buffer diff-review--created))
+    (setq diff-review--created (seq-filter #'buffer-live-p diff-review--created))
+    buffer))
 
 (defun diff-review--refresh-files ()
   "Bring this review's open files up to date after a scan.
@@ -1648,7 +1661,12 @@ Returns its buffer.  The review buffer must be current."
         (diff-review--drop other)))
     (diff-review--enter buffer path)
     (diff-review--render-all)
-    (diff-review--show-in-main buffer)
+    (let ((review (current-buffer)))
+      (diff-review--show-in-main buffer)   ; selecting its window makes BUFFER current
+      (with-current-buffer review          ; the files left behind go
+        (dolist (other (diff-review--file-buffers))
+          (unless (or (eq other buffer) (get-buffer-window other t))
+            (diff-review--drop other)))))
     (with-current-buffer buffer          ; the caller may be in the review buffer
       (goto-char (point-min))
       (when diff-review--hunks
