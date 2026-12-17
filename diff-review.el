@@ -2280,7 +2280,8 @@ shares is shown once, in front."
                                     (diff-review-viewed-and-next . "viewed")
                                     (diff-review-comment . "comment")
                                     (diff-review-toggle-focus . "focus")
-                                    (diff-review-overview . "overview"))))
+                                    (diff-review-overview . "overview")
+                                    (diff-review-close-file . "close"))))
                  "")))
     (let ((file (diff-review--this-file))   ; this buffer's, before entering the review
           (i (diff-review--this-index)))
