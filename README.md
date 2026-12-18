@@ -121,6 +121,10 @@ For one half alone:
     '("v" "Review" diff-review-magit-commits)))
 ```
 
+A stacked pull request is reviewed against the branch below it, not the
+default branch, once the review knows its base. `B` in the overview sets
+the base of the review, and the review file keeps it.
+
 ## Customize
 
 Every setting has a conventional default; these are the ones worth knowing:

@@ -94,7 +94,9 @@ Read and scanned in a temporary buffer, so nothing is drawn or written."
   (condition-case err
       (let* ((file (diff-review--branch-file root branch))
              (review (and (file-exists-p file) (diff-review-magit--review file)))
-             (base (or (plist-get review :base) (diff-review--default-base root)))
+             (base (or (plist-get review :base)
+                       (run-hook-with-args-until-success 'diff-review-base-functions root branch)
+                       (diff-review--default-base root)))
              (ahead (string-to-number
                      (diff-review--git-at root "rev-list" "--count" (concat base ".." branch))))
              (open (plist-get review :open))

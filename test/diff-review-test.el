@@ -1450,6 +1450,72 @@ files the worktree's own; a commit on the branch is noticed, and a rescan follow
       (should (diff-review-test--same-file-p diff-review--root repo))
       (should (diff-review--viewed-p (diff-review--file 0))))))
 
+(defun diff-review-test--stack (repo)
+  "Branches one, off main, and two, off one, of REPO, each with a commit."
+  (let ((one (diff-review-test--worktree repo "one" "-b" "one")))
+    (diff-review-test--commit-in one "a.txt" "a\nB\nc\nd\nE\n" "one")
+    (diff-review-test--commit-in (diff-review-test--worktree repo "two" "-b" "two" "one")
+                                 "src/b.txt" "two\n" "two")))
+
+(defun diff-review-test--paths ()
+  "The paths of the review's files."
+  (mapcar (lambda (f) (plist-get f :path)) diff-review--files))
+
+(ert-deftest diff-review-test-branch-base-from-functions ()
+  "A new review of a branch takes the base the functions name; an existing one keeps its own."
+  (diff-review-test--with-repo
+    (diff-review-test--stack repo)
+    (delete-other-windows)
+    (let* ((asked nil)
+           (diff-review-base-functions
+            (list (lambda (_root branch) (push branch asked) nil)
+                  (lambda (_root branch) (and (equal branch "two") "one")))))
+      (diff-review-branch "two")
+      (should (equal asked '("two")))
+      (should (equal diff-review--base-name "one"))
+      (should (equal (diff-review-test--paths) '("src/b.txt")))
+      (kill-buffer)                     ; the current buffer, and its default-directory, change
+      (let ((default-directory repo)
+            (diff-review-base-functions (list (lambda (_root _branch) "main"))))
+        (diff-review-branch "two")
+        (should (equal diff-review--base-name "one"))))))
+
+(ert-deftest diff-review-test-set-base ()
+  "Setting the base rescans against it and writes it, the viewed marks kept."
+  (diff-review-test--with-repo
+    (diff-review-test--stack repo)
+    (delete-other-windows)
+    (diff-review-branch "two")
+    (should (equal diff-review--base-name "main"))
+    (should (equal (diff-review-test--paths) '("src/b.txt" "a.txt")))
+    (diff-review--set-viewed (diff-review--file 0) t)
+    (should-error (diff-review-set-base "no-such-branch") :type 'user-error)
+    (diff-review-set-base "one")
+    (should (equal diff-review--base-name "one"))
+    (should (equal (diff-review-test--paths) '("src/b.txt")))
+    (should (diff-review--viewed-p (diff-review--file 0)))
+    (let ((file buffer-file-name))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (should (equal (gethash "base" (json-parse-buffer)) "one"))))
+    (let ((diff-review-base-functions (list (lambda (_root _branch) "main"))))
+      (cl-letf (((symbol-function 'read-string)
+                 (lambda (_prompt _initial _history default) default)))
+        (call-interactively #'diff-review-set-base)))
+    (should (equal diff-review--base-name "main"))))
+
+(ert-deftest diff-review-test-header-functions ()
+  "Each function's line goes below the title; nil adds none."
+  (diff-review-test--with-repo
+    (delete-other-windows)
+    (let ((diff-review-header-functions (list (lambda () "first line")
+                                              #'ignore
+                                              (lambda () "second line"))))
+      (diff-review-test--open repo)
+      (goto-char (point-min))
+      (forward-line 1)
+      (should (looking-at "first line\nsecond line\n\n[0-9]+ files? changed")))))
+
 (defun diff-review-test--dwim (dir &optional picked pick)
   "Call `diff-review' in DIR, with PICK; the picker answers PICKED, or fails.
 The review shows in the selected window.

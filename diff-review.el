@@ -105,6 +105,18 @@ not move an existing review."
   :type '(choice (string :tag "Revision")
                  (function :tag "Function returning a revision")))
 
+(defvar diff-review-base-functions nil
+  "Functions that may name the base of a branch's review.
+Each is called with the repository's root and the branch, and returns a
+revision or nil.  The first revision returned is the base a new review of
+the branch gets, and what `diff-review-set-base' offers; with none,
+`diff-review-default-base' decides.")
+
+(defvar diff-review-header-functions nil
+  "Functions that add lines to the overview's header, below its title.
+Each is called in the review buffer with no arguments and returns a
+string, or nil for no line.")
+
 (defcustom diff-review-context 3
   "Unchanged lines kept around each hunk in focus mode."
   :type 'integer)
@@ -935,7 +947,10 @@ in a section of its own."
       (insert (propertize (format "%s %s %s" diff-review--head-name
                                   (diff-review--glyph "←" "<-") diff-review--base-name)
                           'face 'diff-review-title)
-              "\n\n"
+              "\n")
+      (dolist (line (delq nil (mapcar #'funcall diff-review-header-functions)))
+        (insert line "\n"))
+      (insert "\n"
               (propertize (format "%d file%s changed" n (if (= n 1) "" "s")) 'face 'bold)
               ", "
               (diff-review--summary) "\n"
@@ -1136,6 +1151,27 @@ The verdict holds until the head moves past that commit."
   (interactive)
   (diff-review--in-review (diff-review--set-verdict "approved")))
 
+(defun diff-review-set-base (base)
+  "Review against BASE from now on: the review file records it.
+Interactively, read it, offering what `diff-review-base-functions' name
+for the review's branch.  The viewed marks stay: they are by content."
+  (interactive
+   (diff-review--in-review
+     (let ((offer (and diff-review--head
+                       (run-hook-with-args-until-success
+                        'diff-review-base-functions diff-review--root diff-review--head))))
+       (list (read-string (format-prompt "Base" (or offer diff-review--base-name))
+                          nil nil (or offer diff-review--base-name))))))
+  (diff-review--in-review
+    (let ((default-directory diff-review--root))
+      (unless (diff-review--git-maybe "rev-parse" "--verify" "--quiet" (concat base "^{commit}"))
+        (user-error "No such revision: %s" base)))
+    (unless (verify-visited-file-modtime) ; someone else wrote it: take theirs first
+      (diff-review--revert))
+    (puthash "base" base diff-review--data)
+    (diff-review--write)
+    (diff-review--revert)))
+
 (defun diff-review-request-changes ()
   "Ask for changes to the head as the review shows it, as `diff-review-author'.
 The threads say which; the verdict holds until the head moves past that commit."
@@ -1223,6 +1259,7 @@ the mode its name picks, and back.  Unsaved JSON is saved first, or kept."
   "t" #'diff-review-toggle-sidebar
   "A" #'diff-review-approve
   "C" #'diff-review-request-changes
+  "B" #'diff-review-set-base
   "C-c C-c" #'diff-review-toggle-raw
   "q" #'diff-review-quit)
 
@@ -1236,6 +1273,7 @@ or folds a directory; a click on a file shows it too.
 \\[diff-review-toggle-viewed] toggles the viewed mark, \\[diff-review-refresh] rescans
 and \\[diff-review-toggle-sidebar] shows or hides the sidebar.
 \\[diff-review-approve] approves the head and \\[diff-review-request-changes] asks for changes to it.
+\\[diff-review-set-base] changes the base the review compares against.
 \\[diff-review-toggle-raw] shows the file as its JSON, and back.
 \\[diff-review-quit] ends the review, as does killing the buffer.
 
@@ -2572,20 +2610,25 @@ worktree finds one range's review and no branch's file is taken for it."
 
 ;;;###autoload
 (defun diff-review-branch (branch)
-  "Review BRANCH against `diff-review-default-base', from this repository.
-Interactively, pick among the branches the repository's other worktrees
-have checked out, or type any.  The review file is review/BRANCH.json
-under the common git directory, which every worktree shares and git never
-commits, so main's clone and the branch's worktree open the same one: the
-branch's pull request, kept through its commits.  The branch is the head,
-so the review follows it, and its files are its commits', not a
-worktree's uncommitted edits, visited in a worktree that has the branch
-checked out."
+  "Review BRANCH against its base, from this repository.
+The base of a new review is the first that `diff-review-base-functions'
+name, else `diff-review-default-base'.  Interactively, pick among the
+branches the repository's other worktrees have checked out, or type any.
+The review file is review/BRANCH.json under the common git directory,
+which every worktree shares and git never commits, so main's clone and
+the branch's worktree open the same one: the branch's pull request, kept
+through its commits.  The branch is the head, so the review follows it,
+and its files are its commits', not a worktree's uncommitted edits,
+visited in a worktree that has the branch checked out."
   (interactive (list (diff-review--read-branch)))
-  (let ((root (diff-review--root-here)))
+  (let* ((root (diff-review--root-here))
+         (file (diff-review--branch-file root branch)))
     ;; The main worktree as the root: the file outlives the worktree it was made from.
-    (diff-review-find-file (diff-review--branch-file root branch)
-                           (or (diff-review--main-worktree root) root) nil branch)))
+    (diff-review-find-file file (or (diff-review--main-worktree root) root)
+                           (and (not (file-exists-p file))
+                                (run-hook-with-args-until-success
+                                 'diff-review-base-functions root branch))
+                           branch)))
 
 (defun diff-review--other-branches (root base)
   "The branches the worktrees other than ROOT have checked out, BASE left out.
