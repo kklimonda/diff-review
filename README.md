@@ -125,6 +125,22 @@ A stacked pull request is reviewed against the branch below it, not the
 default branch, once the review knows its base. `B` in the overview sets
 the base of the review, and the review file keeps it.
 
+With [forge](https://github.com/magit/forge) tracking the repository,
+`diff-review-forge-mode` takes the base from the branch's open pull
+request, out of forge's database, so no server is asked:
+
+```elisp
+(diff-review-forge-mode)
+```
+
+A new review of a branch then gets its pull request's base, and the
+overview's header names the pull request, `RET` on it showing it in forge.
+The header also says when the pull request is merged or closed, or was
+retargeted to a base the review is not against: `B` offers that base.
+`/v` "review" in forge's topic menu, or `M-x diff-review-forge-pullreq`,
+reviews a pull request, fetching its branch when it is not here. Pull
+requests from another repository have no branch here and are left out.
+
 ## Customize
 
 Every setting has a conventional default; these are the ones worth knowing:
