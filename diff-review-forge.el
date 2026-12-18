@@ -127,9 +127,11 @@ For `diff-review-header-functions'."
 ;;;###autoload
 (defun diff-review-forge-pullreq (pullreq)
   "Review PULLREQ's branch against its base, with `diff-review-branch'.
-Interactively, the pull-request at point or visited, else one read.  A
-branch missing here is fetched from the forge's remote; one that differs
-from the pull-request's head is reviewed as it is here, with a warning."
+Interactively, the pull-request at point or visited, else one read.  An
+existing review of the branch moves to the pull-request's base, its
+viewed marks kept.  A branch missing here is fetched from the forge's
+remote; one that differs from the pull-request's head is reviewed as it
+is here, with a warning."
   (interactive (list (or (forge-current-pullreq)
                          (forge-get-pullreq (forge-read-pullreq "Review pull-request")))))
   (let* ((repo (forge-get-repository pullreq))
@@ -150,11 +152,14 @@ from the pull-request's head is reviewed as it is here, with a warning."
       (when (and head (not (equal here head)))
         (message "%s here is at %s, the pull-request's head at %s"
                  branch (substring here 0 10) (substring head 0 (min 10 (length head))))))
-    (let ((diff-review-base-functions
-           (list (lambda (_root _branch)
-                   (when-let* ((rev (diff-review-forge--base-ref root pullreq)))
-                     (diff-review-forge--rev-name rev))))))
-      (diff-review-branch branch))))
+    (let* ((rev (diff-review-forge--base-ref root pullreq))
+           (base (and rev (diff-review-forge--rev-name rev))))
+      (let ((diff-review-base-functions (list (lambda (_root _branch) base))))
+        (diff-review-branch branch))
+      ;; A review from before the pull-request, or before it was retargeted.
+      (when (and base (not (equal base diff-review--base-name)))
+        (message "Moving the review from base %s to %s" diff-review--base-name base)
+        (diff-review-set-base base)))))
 
 ;;;###autoload
 (define-minor-mode diff-review-forge-mode
