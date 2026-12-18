@@ -60,12 +60,20 @@ In the overview and the sidebar:
 | `n` `p`   | next, previous file                      |
 | `u`       | next unviewed file                       |
 | `v`       | toggle the viewed mark                   |
+| `%`       | select the files matching a regexp       |
+| `m`       | select the file or folder at point       |
+| `U`       | clear the selection                      |
 | `g`       | rescan the diff                          |
+| `B`       | change the base                          |
 | `t`       | show or hide the sidebar                 |
 | `A`       | approve the head                         |
 | `C`       | request changes to the head              |
 | `C-c C-c` | the file as its JSON, and back           |
 | `q`       | end the review                           |
+
+`v` on a folder marks every file under it, or unmarks them when all are
+viewed. With files selected, `v` does that to the selection instead, then
+clears it: `% \.pb\.go$ RET v` marks the generated files viewed.
 
 In a file, the commands sit under one prefix, `C-c _` by default, so the
 major mode keeps its own keys. With `repeat-mode` the prefix is typed once:
@@ -178,8 +186,8 @@ buffer's header line alone or name a function that makes one, and
 
 With Evil, the overview and the sidebar start in normal state. Normal state
 owns `n`, `p`, `g` and `TAB`, so there `gj` `gk` walk the files, `gr`
-rescans and `TAB` folds a folder; `RET`, `u`, `v`, `t`, `A`, `C` and `q` are
-as above. In a file only the prefix keys are bound. Set `diff-review-evil-keys`
+rescans and `TAB` folds a folder; `RET`, `u`, `v`, `%`, `m`, `U`, `t`, `A`,
+`C` and `q` are as above. In a file only the prefix keys are bound. Set `diff-review-evil-keys`
 to nil before loading to leave Evil untouched.
 
 For vim keys in a file:

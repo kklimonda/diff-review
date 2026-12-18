@@ -186,6 +186,9 @@ Without the tint they keep the fringe bar, which a terminal has not."
   "The name your comments carry, or nil for git's `user.name', else your login."
   :type '(choice (const :tag "Git's user.name" nil) string))
 
+(defface diff-review-selected '((t :inherit warning))
+  "Face for the mark and name of a file selected in a list.")
+
 (defface diff-review-added '((t :extend t))
   "Face for added lines, over the syntax faces.
 Without a background of its own, the background of `diff-added' is used.")
@@ -237,6 +240,10 @@ Without a background of its own, it takes `diff-review-comment's.")
 (defvar-local diff-review--files nil "Vector of file plists, in tree order.")
 (defvar-local diff-review--index nil "Index of the file shown, or nil for none.")
 (defvar-local diff-review--viewed nil "Hash table of path to the blob hash it was viewed at.")
+(defvar-local diff-review--selected nil
+  "The paths of the files selected in the lists, for the next viewed toggle.
+Not saved: a selection is this buffer's, kept through rescans for the
+files still in the review.")
 (defvar-local diff-review--comments nil "Vector of the comments, hash tables as parsed.")
 (defvar-local diff-review--sidebar nil "The sidebar buffer, once created.")
 (defvar-local diff-review--sidebar-enabled nil "Whether this review shows its sidebar.")
@@ -756,6 +763,9 @@ then the thread is outdated, as a pull request page says."
                                   (diff-review--sum diff-review--files :removed)))
      (if (zerop n) ""
        (format "  %d comment%s, %d open" n (if (= n 1) "" "s") open))
+     (if (null diff-review--selected) ""
+       (concat "  " (propertize (format "%d selected" (length diff-review--selected))
+                                'face 'diff-review-selected)))
      (if (string-empty-p verdict) "" (concat "  " verdict))
      (if (null diff-review--moved) ""
        (concat "  "
@@ -797,13 +807,15 @@ then the thread is outdated, as a pull request page says."
   "The list line of file I, after INDENT."
   (let* ((file (diff-review--file i))
          (path (plist-get file :path))
-         (viewed (diff-review--viewed-p file)))
+         (viewed (diff-review--viewed-p file))
+         (selected (member path diff-review--selected)))
     (propertize (concat indent
                         (propertize (plist-get file :status)
                                     'face (diff-review--status-face (plist-get file :status)))
-                        " "
+                        (if selected (propertize "*" 'face 'diff-review-selected) " ")
                         (propertize (file-name-nondirectory path)
-                                    'face (cond ((eql i diff-review--index) 'bold)
+                                    'face (cond (selected 'diff-review-selected)
+                                                ((eql i diff-review--index) 'bold)
                                                 (viewed 'shadow)))
                         (diff-review--stats
                          (list file)
@@ -990,6 +1002,8 @@ The review buffer must be current."
   "Read the file, scan git and render.  The buffer holds the file's text."
   (diff-review--read)
   (diff-review--scan)
+  (let ((paths (mapcar (lambda (f) (plist-get f :path)) diff-review--files)))
+    (setq diff-review--selected (seq-intersection diff-review--selected paths)))
   (diff-review--render-all)
   (diff-review--refresh-files)
   (when diff-review--superseded              ; its windows show the new tip's files now
@@ -1121,23 +1135,105 @@ goes to the first visible file after the directory, or stays on it."
                 (next (diff-review--visible-file-from (oref dir end))))
       (goto-char next))))
 
+(defun diff-review--toggle-selected-viewed ()
+  "Toggle the viewed marks of the selected files, then clear the selection.
+Every one is unmarked when all are viewed, else all are marked.  Point
+stays on its line."
+  (let ((line (line-number-at-pos)))
+    (diff-review--in-review
+      (let* ((files (seq-filter (lambda (f) (member (plist-get f :path) diff-review--selected))
+                                (append diff-review--files nil)))
+             (flag (not (seq-every-p #'diff-review--viewed-p files))))
+        (diff-review--set-viewed files flag)
+        (setq diff-review--selected nil)
+        (diff-review--render-all)
+        (message "%s %d file%s" (if flag "Viewed" "Unviewed")
+                 (length files) (if (cdr files) "s" ""))))
+    (goto-char (point-min))             ; marks change faces, not lines
+    (forward-line (1- line))))
+
 (defun diff-review-toggle-viewed ()
   "Toggle the viewed mark of the file at point, or of the file shown.
 On a file's line in a list, point then moves to the next visible file,
 or stays on that file when it is the last.  On a directory's line, every
 file under it is marked, or unmarked when all are viewed, and point
-moves past the directory the same way."
+moves past the directory the same way.  In a list with files selected,
+by \\<diff-review-mode-map>\\[diff-review-select-regexp] or \\[diff-review-select], it does that to the
+selected files instead, wherever point is, and clears the selection."
   (interactive)
   (let ((i (diff-review--index-at-point))
         (dir (diff-review--dir-at-point)))
-    (if (and dir (not i))
-        (diff-review--toggle-dir-viewed dir)
+    (cond
+     ((and (derived-mode-p 'magit-section-mode)
+           (diff-review--in-review diff-review--selected))
+      (diff-review--toggle-selected-viewed))
+     ((and dir (not i))
+      (diff-review--toggle-dir-viewed dir))
+     (t
       (diff-review--in-review
         (let ((file (or (diff-review--file (or i diff-review--index))
                         (user-error "No file to mark"))))
           (diff-review--set-viewed file (not (diff-review--viewed-p file)))
           (diff-review--render-all)))
-      (when i (diff-review--goto-file-after i)))))
+      (when i (diff-review--goto-file-after i))))))
+
+;;;; Selecting files in a list
+
+(defvar diff-review-select-history nil
+  "The regexps `diff-review-select-regexp' read.")
+
+(defun diff-review--select-paths (paths flag)
+  "Add PATHS to the selection when FLAG, else take them out, and redraw.
+The review buffer must be current."
+  (setq diff-review--selected
+        (if flag
+            (seq-union diff-review--selected paths)
+          (seq-difference diff-review--selected paths)))
+  (diff-review--render-all))
+
+(defun diff-review-select-regexp (regexp)
+  "Select the files whose path matches REGEXP, adding to the selection.
+\\<diff-review-mode-map>\\[diff-review-toggle-viewed] then toggles their viewed marks."
+  (interactive (list (read-regexp "Select files matching" nil 'diff-review-select-history)))
+  (let ((line (line-number-at-pos)))
+    (diff-review--in-review
+      (let ((paths (seq-filter (lambda (path) (string-match-p regexp path))
+                               (mapcar (lambda (f) (plist-get f :path)) diff-review--files))))
+        (diff-review--select-paths paths t)
+        (message "%d file%s match, %d selected" (length paths) (if (= (length paths) 1) "" "s")
+                 (length diff-review--selected))))
+    (goto-char (point-min))
+    (forward-line (1- line))))
+
+(defun diff-review-select ()
+  "Select the file at point, or take it out of the selection, then move on.
+On a directory's line, every file under it: all are taken out when all
+are selected, else all are selected, and point moves past the directory."
+  (interactive)
+  (let ((i (diff-review--index-at-point))
+        (dir (diff-review--dir-at-point))
+        (line (line-number-at-pos)))
+    (unless (or i dir) (user-error "No file or directory here"))
+    (let ((indices (if i (list i) (diff-review--section-files dir))))
+      (diff-review--in-review
+        (let ((paths (mapcar (lambda (j) (plist-get (diff-review--file j) :path)) indices)))
+          (diff-review--select-paths
+           paths (not (seq-every-p (lambda (p) (member p diff-review--selected)) paths)))))
+      (if i
+          (diff-review--goto-file-after i)
+        (goto-char (point-min))
+        (forward-line (1- line))
+        (when-let* ((dir (diff-review--dir-at-point))
+                    (next (diff-review--visible-file-from (oref dir end))))
+          (goto-char next))))))
+
+(defun diff-review-select-clear ()
+  "Clear the selection."
+  (interactive)
+  (let ((line (line-number-at-pos)))
+    (diff-review--in-review (diff-review--select-paths diff-review--selected nil))
+    (goto-char (point-min))
+    (forward-line (1- line))))
 
 (defun diff-review-refresh ()
   "Reread the file and rescan the diff.
@@ -1255,6 +1351,9 @@ the mode its name picks, and back.  Unsaved JSON is saved first, or kept."
   "p" #'diff-review-previous-file
   "u" #'diff-review-next-unviewed
   "v" #'diff-review-toggle-viewed
+  "%" #'diff-review-select-regexp
+  "m" #'diff-review-select
+  "U" #'diff-review-select-clear
   "g" #'diff-review-refresh
   "t" #'diff-review-toggle-sidebar
   "A" #'diff-review-approve
@@ -1272,6 +1371,8 @@ or folds a directory; a click on a file shows it too.
 \\[diff-review-next-unviewed] skips to the next unviewed one.
 \\[diff-review-toggle-viewed] toggles the viewed mark, \\[diff-review-refresh] rescans
 and \\[diff-review-toggle-sidebar] shows or hides the sidebar.
+\\[diff-review-select-regexp] selects the files matching a regexp and \\[diff-review-select] the one at point,
+for \\[diff-review-toggle-viewed] to mark together; \\[diff-review-select-clear] clears the selection.
 \\[diff-review-approve] approves the head and \\[diff-review-request-changes] asks for changes to it.
 \\[diff-review-set-base] changes the base the review compares against.
 \\[diff-review-toggle-raw] shows the file as its JSON, and back.
@@ -1404,7 +1505,7 @@ as one atomic window.  The keys are those of `diff-review-mode';
       (let ((moved (not (eql diff-review--index (buffer-local-value 'diff-review--index review)))))
         ;; Local copies of the review's state, for the rendering it shares.
         (dolist (var '(diff-review--files diff-review--index diff-review--viewed
-                       diff-review--comments))
+                       diff-review--comments diff-review--selected))
           (set (make-local-variable var) (buffer-local-value var review)))
         (magit-insert-section (diff-review-root)
           (diff-review--insert-files))
@@ -2541,6 +2642,9 @@ Set it before Evil or this package loads; nil leaves Evil untouched."
         "gr" #'diff-review-refresh
         "u" #'diff-review-next-unviewed
         "v" #'diff-review-toggle-viewed
+        "%" #'diff-review-select-regexp
+        "m" #'diff-review-select
+        "U" #'diff-review-select-clear
         "t" #'diff-review-toggle-sidebar
         "A" #'diff-review-approve
         "C" #'diff-review-request-changes

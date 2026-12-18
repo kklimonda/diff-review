@@ -1550,6 +1550,56 @@ The files are gen/x.pb.go, gen/y.pb.go, src/b.txt and a.txt, in that order."
     (diff-review-toggle-viewed)
     (should-not (diff-review-test--viewed-paths))))
 
+(ert-deftest diff-review-test-select-regexp-then-viewed ()
+  "% selects by path and v marks the selection, then clears it."
+  (diff-review-test--with-repo
+    (diff-review-test--with-gen repo)
+    (diff-review-test--goto-line-of "a.txt")
+    (diff-review-select-regexp "\\.pb\\.go\\'")
+    (should (equal (sort (copy-sequence diff-review--selected) #'string<)
+                   '("gen/x.pb.go" "gen/y.pb.go")))
+    (should (string-match-p "2 selected" (buffer-string)))
+    (should (string-match-p "^  A\\*x\\.pb\\.go" (buffer-string)))
+    (should (equal (diff-review--index-at-point) 3))   ; point stays
+    (diff-review-select-regexp "^src/")                 ; adds
+    (should (= (length diff-review--selected) 3))
+    (diff-review-toggle-viewed)
+    (should (equal (diff-review-test--viewed-paths) '("gen/x.pb.go" "gen/y.pb.go" "src/b.txt")))
+    (should-not diff-review--selected)
+    (should-not (string-match-p "selected" (buffer-string)))
+    (should (equal (diff-review--index-at-point) 3))
+    (diff-review-select-regexp "\\.pb\\.go\\'")         ; all viewed: v unmarks them
+    (diff-review-toggle-viewed)
+    (should (equal (diff-review-test--viewed-paths) '("src/b.txt")))
+    (diff-review-toggle-viewed)                         ; no selection: the file at point
+    (should (equal (diff-review-test--viewed-paths) '("src/b.txt" "a.txt")))))
+
+(ert-deftest diff-review-test-select-at-point ()
+  "m selects the file at point and moves on; on a directory, its files, then none."
+  (diff-review-test--with-repo
+    (diff-review-test--with-gen repo)
+    (diff-review-test--goto-line-of "x.pb.go")
+    (diff-review-select)
+    (should (equal diff-review--selected '("gen/x.pb.go")))
+    (should (equal (diff-review--index-at-point) 1))
+    (diff-review-test--goto-line-of "x.pb.go")
+    (diff-review-select)
+    (should-not diff-review--selected)
+    (diff-review-test--goto-line-of "gen/")
+    (diff-review-select)
+    (should (equal (sort (copy-sequence diff-review--selected) #'string<)
+                   '("gen/x.pb.go" "gen/y.pb.go")))
+    (should (equal (diff-review--index-at-point) 2))   ; past the directory
+    (diff-review-test--goto-line-of "gen/")
+    (diff-review-select)
+    (should-not diff-review--selected)
+    (diff-review-select-regexp ".")
+    (diff-review-refresh)                               ; a rescan keeps it
+    (should (= (length diff-review--selected) 4))
+    (diff-review-select-clear)
+    (should-not diff-review--selected)
+    (should-not (diff-review-test--viewed-paths))))
+
 (defun diff-review-test--dwim (dir &optional picked pick)
   "Call `diff-review' in DIR, with PICK; the picker answers PICKED, or fails.
 The review shows in the selected window.
