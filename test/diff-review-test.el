@@ -1600,6 +1600,30 @@ The files are gen/x.pb.go, gen/y.pb.go, src/b.txt and a.txt, in that order."
     (should-not diff-review--selected)
     (should-not (diff-review-test--viewed-paths))))
 
+(ert-deftest diff-review-test-marks-keep-the-window-in-place ()
+  "Selecting and marking redraw the list without moving its window or point's line."
+  (diff-review-test--with-repo
+    (dotimes (i 60)
+      (diff-review-test--write (format "gen/f%02d.txt" i) "x\n"))
+    (diff-review-test--git "add" "gen")
+    (delete-other-windows)
+    (diff-review-test--open repo)
+    (let ((window (selected-window))
+          (place (lambda (window)
+                   (list (line-number-at-pos (window-start window))
+                         (line-number-at-pos (window-point window))))))
+      (set-window-start window (save-excursion (goto-char (point-min)) (forward-line 19) (point)))
+      (goto-char (point-min))
+      (forward-line 24)
+      (set-window-point window (point))
+      (should (equal (funcall place window) '(20 25)))
+      (diff-review-select-regexp "f1")
+      (should (equal (funcall place window) '(20 25)))
+      (diff-review-select-clear)
+      (should (equal (funcall place window) '(20 25)))
+      (diff-review-toggle-viewed)                ; the file at point: point moves one file on
+      (should (equal (funcall place window) '(20 26))))))
+
 (defun diff-review-test--dwim (dir &optional picked pick)
   "Call `diff-review' in DIR, with PICK; the picker answers PICKED, or fails.
 The review shows in the selected window.

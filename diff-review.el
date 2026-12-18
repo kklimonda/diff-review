@@ -984,6 +984,33 @@ in a section of its own."
     (with-current-buffer diff-review--sidebar (diff-review-sidebar--render)))
   (force-mode-line-update t))
 
+(defun diff-review--line-start (line)
+  "The position where LINE of the current buffer starts."
+  (save-excursion (goto-char (point-min)) (forward-line (1- line)) (point)))
+
+(defun diff-review--render-in-place ()
+  "Redraw like `diff-review--render-all', each list window keeping its place.
+A window showing the overview or the sidebar keeps its first line and
+point's line: for a change that moves no line, such as a mark.  The
+review buffer must be current."
+  (let ((places
+         (mapcan (lambda (buffer)
+                   (and (buffer-live-p buffer)
+                        (with-current-buffer buffer
+                          (mapcar (lambda (window)
+                                    (list window
+                                          (line-number-at-pos (window-start window))
+                                          (line-number-at-pos (window-point window))))
+                                  (get-buffer-window-list buffer nil t)))))
+                 (list (current-buffer) diff-review--sidebar)))
+        (point-line (line-number-at-pos)))
+    (diff-review--render-all)
+    (goto-char (diff-review--line-start point-line))
+    (pcase-dolist (`(,window ,start ,line) places)
+      (with-current-buffer (window-buffer window)
+        (set-window-start window (diff-review--line-start start) t)
+        (set-window-point window (diff-review--line-start line))))))
+
 (defun diff-review--file-buffers ()
   "The buffers showing this review's files.  The review buffer must be current."
   (let ((review (current-buffer)))
@@ -1126,11 +1153,10 @@ goes to the first visible file after the directory, or stays on it."
       (let* ((files (mapcar #'diff-review--file indices))
              (flag (not (seq-every-p #'diff-review--viewed-p files))))
         (diff-review--set-viewed files flag)
-        (diff-review--render-all)
+        (diff-review--render-in-place)
         (message "%s %d file%s" (if flag "Viewed" "Unviewed")
                  (length files) (if (cdr files) "s" ""))))
-    (goto-char (point-min))             ; marks change faces, not lines
-    (forward-line (1- line))
+    (goto-char (diff-review--line-start line))   ; this buffer's line: it may be the sidebar
     (when-let* ((dir (diff-review--dir-at-point))
                 (next (diff-review--visible-file-from (oref dir end))))
       (goto-char next))))
@@ -1146,11 +1172,10 @@ stays on its line."
              (flag (not (seq-every-p #'diff-review--viewed-p files))))
         (diff-review--set-viewed files flag)
         (setq diff-review--selected nil)
-        (diff-review--render-all)
+        (diff-review--render-in-place)
         (message "%s %d file%s" (if flag "Viewed" "Unviewed")
                  (length files) (if (cdr files) "s" ""))))
-    (goto-char (point-min))             ; marks change faces, not lines
-    (forward-line (1- line))))
+    (goto-char (diff-review--line-start line))))
 
 (defun diff-review-toggle-viewed ()
   "Toggle the viewed mark of the file at point, or of the file shown.
@@ -1174,7 +1199,7 @@ selected files instead, wherever point is, and clears the selection."
         (let ((file (or (diff-review--file (or i diff-review--index))
                         (user-error "No file to mark"))))
           (diff-review--set-viewed file (not (diff-review--viewed-p file)))
-          (diff-review--render-all)))
+          (diff-review--render-in-place)))
       (when i (diff-review--goto-file-after i))))))
 
 ;;;; Selecting files in a list
@@ -1189,21 +1214,18 @@ The review buffer must be current."
         (if flag
             (seq-union diff-review--selected paths)
           (seq-difference diff-review--selected paths)))
-  (diff-review--render-all))
+  (diff-review--render-in-place))
 
 (defun diff-review-select-regexp (regexp)
   "Select the files whose path matches REGEXP, adding to the selection.
 \\<diff-review-mode-map>\\[diff-review-toggle-viewed] then toggles their viewed marks."
   (interactive (list (read-regexp "Select files matching" nil 'diff-review-select-history)))
-  (let ((line (line-number-at-pos)))
-    (diff-review--in-review
-      (let ((paths (seq-filter (lambda (path) (string-match-p regexp path))
-                               (mapcar (lambda (f) (plist-get f :path)) diff-review--files))))
-        (diff-review--select-paths paths t)
-        (message "%d file%s match, %d selected" (length paths) (if (= (length paths) 1) "" "s")
-                 (length diff-review--selected))))
-    (goto-char (point-min))
-    (forward-line (1- line))))
+  (diff-review--in-review
+    (let ((paths (seq-filter (lambda (path) (string-match-p regexp path))
+                             (mapcar (lambda (f) (plist-get f :path)) diff-review--files))))
+      (diff-review--select-paths paths t)
+      (message "%d file%s match, %d selected" (length paths) (if (= (length paths) 1) "" "s")
+               (length diff-review--selected)))))
 
 (defun diff-review-select ()
   "Select the file at point, or take it out of the selection, then move on.
@@ -1211,8 +1233,7 @@ On a directory's line, every file under it: all are taken out when all
 are selected, else all are selected, and point moves past the directory."
   (interactive)
   (let ((i (diff-review--index-at-point))
-        (dir (diff-review--dir-at-point))
-        (line (line-number-at-pos)))
+        (dir (diff-review--dir-at-point)))
     (unless (or i dir) (user-error "No file or directory here"))
     (let ((indices (if i (list i) (diff-review--section-files dir))))
       (diff-review--in-review
@@ -1221,19 +1242,14 @@ are selected, else all are selected, and point moves past the directory."
            paths (not (seq-every-p (lambda (p) (member p diff-review--selected)) paths)))))
       (if i
           (diff-review--goto-file-after i)
-        (goto-char (point-min))
-        (forward-line (1- line))
-        (when-let* ((dir (diff-review--dir-at-point))
+        (when-let* ((dir (diff-review--dir-at-point))   ; the redrawn one, on the same line
                     (next (diff-review--visible-file-from (oref dir end))))
           (goto-char next))))))
 
 (defun diff-review-select-clear ()
   "Clear the selection."
   (interactive)
-  (let ((line (line-number-at-pos)))
-    (diff-review--in-review (diff-review--select-paths diff-review--selected nil))
-    (goto-char (point-min))
-    (forward-line (1- line))))
+  (diff-review--in-review (diff-review--select-paths diff-review--selected nil)))
 
 (defun diff-review-refresh ()
   "Reread the file and rescan the diff.
