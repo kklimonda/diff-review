@@ -2440,12 +2440,23 @@ The table at point may be stale once someone else's write is taken."
       (when (<= (diff-review--hunk-line hunk) line) (setq found n)))
     found))
 
+(defvar diff-review-file-read-only-map (make-sparse-keymap)
+  "The keys of `diff-review-file-command-map' without the prefix.
+They are active while a file under review is read-only, where letters
+insert nothing.  It is built from that map when the mode starts.")
+
 (defun diff-review--key-hints (hints)
   "HINTS, a list of (COMMAND . LABEL), as keys and dimmed labels.
 Each key is the one the active maps give, as `substitute-command-keys'
 finds it, so the hints follow the user's bindings.  A prefix every key
-shares is shown once, in front."
-  (let* ((keys (mapcar (lambda (hint) (where-is-internal (car hint) nil t)) hints))
+shares is shown once, in front.  While the keys work without the prefix,
+as in a read-only file under review, that is the key shown."
+  (let* ((keys (mapcar (lambda (hint)
+                         (let ((bare (where-is-internal (car hint) diff-review-file-read-only-map t)))
+                           (if (and bare (eq (key-binding bare) (car hint)))
+                               bare
+                             (where-is-internal (car hint) nil t))))
+                       hints))
          (prefixes (mapcar (lambda (key) (and (> (length key) 1) (substring key 0 -1)))
                            keys))
          (prefix (and (car prefixes)
@@ -2622,6 +2633,18 @@ yourself."
          (when value
            (keymap-set diff-review-file-mode-map value diff-review-file-command-map))))
 
+(defun diff-review--read-only-binding (command)
+  "COMMAND while the buffer is read-only, else nil: the key's other binding."
+  (and buffer-read-only command))
+
+(defun diff-review--build-read-only-map ()
+  "Rebuild `diff-review-file-read-only-map' from `diff-review-file-command-map'."
+  (setcdr diff-review-file-read-only-map nil)
+  (map-keymap (lambda (event command)
+                (define-key diff-review-file-read-only-map (vector event)
+                            `(menu-item "" ,command :filter diff-review--read-only-binding)))
+              diff-review-file-command-map))
+
 (defun diff-review--before-major-mode ()
   "Turn the review off before a major mode change kills its state.
 A revert does that: nothing of the review stays behind in the buffer."
@@ -2642,12 +2665,15 @@ thread at point, \\[diff-review-toggle-resolved] resolves it, \\[diff-review-del
 \\[diff-review-next-comment] and \\[diff-review-previous-comment] walk the threads, across files,
 and \\[diff-review-toggle-threads] opens them all, or only the one at point again.
 \\<global-map>\\[next-error] and \\[previous-error] walk the hunks too.  With `repeat-mode'
-the prefix is needed once, for a run of these keys.
+the prefix is needed once, for a run of these keys.  While the buffer is
+read-only the keys work without the prefix too; \\[read-only-mode] makes it
+writable, and back.
 
 \\{diff-review-file-mode-map}"
   :lighter " Review"
   (if diff-review-file-mode
       (progn
+        (diff-review--build-read-only-map)
         (setq diff-review--hunks
               (if diff-review--deleted
                   (list (list :line 1 :count 0 :removed nil))
@@ -2671,6 +2697,10 @@ the prefix is needed once, for a run of these keys.
       (if local (set var value) (kill-local-variable var)))
     (kill-local-variable 'diff-review--saved)
     (setq diff-review--review nil)))
+
+;; After the mode's own map, so a key under the prefix is found there first.
+(add-to-list 'minor-mode-map-alist
+             (cons 'diff-review-file-mode diff-review-file-read-only-map) t)
 
 ;;;; Evil
 

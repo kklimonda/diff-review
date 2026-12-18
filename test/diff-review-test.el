@@ -648,7 +648,7 @@ TEXT defaults to changes at lines 2 and 4."
   "The key hints of the selected window's file header, from the first key."
   (with-current-buffer (window-buffer)
     (let ((header (diff-review--file-header)))
-      (substring header (string-match "\\(C-c\\|\\]\\)" header)))))
+      (substring header (string-match "\\(C-c\\|\\]\\|n next\\)" header)))))
 
 (ert-deftest diff-review-test-header-keys-share-the-prefix ()
   "The prefix shows once; keys keep `help-key-binding', labels are `shadow'."
@@ -656,6 +656,7 @@ TEXT defaults to changes at lines 2 and 4."
     (delete-other-windows)
     (diff-review-test--open repo)
     (diff-review-next-file)
+    (with-current-buffer (window-buffer) (read-only-mode -1))   ; the bare keys are off
     (let ((keys (diff-review-test--header-keys)))
       (should (equal (substring-no-properties keys)
                      "C-c _  n next hunk · v viewed · c comment · z focus · l overview · k close"))
@@ -669,6 +670,7 @@ TEXT defaults to changes at lines 2 and 4."
     (delete-other-windows)
     (diff-review-test--open repo)
     (diff-review-next-file)
+    (with-current-buffer (window-buffer) (read-only-mode -1))   ; the bare keys are off
     (let ((emulation-mode-map-alists     ; where Evil's state maps sit
            `(((t . ,(define-keymap
                       "] c" #'diff-review-next-hunk
@@ -678,6 +680,29 @@ TEXT defaults to changes at lines 2 and 4."
                       "g l" #'diff-review-overview))))))
       (should (equal (substring-no-properties (diff-review-test--header-keys))
                      "] c next hunk · z v viewed · g c comment · z f focus · g l overview · C-c _ k close")))))
+
+(ert-deftest diff-review-test-read-only-file-takes-bare-keys ()
+  "A read-only file takes the keys without the prefix, and its header says so;
+C-x C-q makes it writable, where letters insert again."
+  (diff-review-test--with-repo
+    (delete-other-windows)
+    (diff-review-test--open repo)
+    (diff-review-next-file)
+    (with-current-buffer (window-buffer)
+      (should buffer-read-only)
+      (should (eq (key-binding "n") #'diff-review-next-hunk))
+      (should (eq (key-binding "k") #'diff-review-close-file))
+      (should (equal (substring-no-properties (diff-review-test--header-keys))
+                     "n next hunk · v viewed · c comment · z focus · l overview · k close"))
+      (let ((emulation-mode-map-alists `(((t . ,(define-keymap "n" #'ignore))))))
+        (should (string-match-p "\\`C-c _ n next hunk · v viewed"    ; n is taken: in full
+                                (substring-no-properties (diff-review-test--header-keys)))))
+      (read-only-mode -1)
+      (should (eq (key-binding "n") #'self-insert-command))
+      (should (eq (keymap-lookup nil (concat diff-review-command-prefix " n"))
+                  #'diff-review-next-hunk))
+      (read-only-mode 1)
+      (should (eq (key-binding "n") #'diff-review-next-hunk)))))
 
 (ert-deftest diff-review-test-mode-help-lists-the-keys ()
   "`C-h m' has a table of the prefix keys, and renders with no prefix."

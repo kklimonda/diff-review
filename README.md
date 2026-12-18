@@ -78,7 +78,9 @@ clears it: `% \.pb\.go$ RET v` marks the generated files viewed.
 In a file, the commands sit under one prefix, `C-c _` by default, so the
 major mode keeps its own keys. With `repeat-mode` the prefix is typed once:
 `C-c _ n n v` walks two hunks and marks the file viewed. `M-g n` and `M-g p`
-walk the hunks too, with no prefix.
+walk the hunks too, with no prefix. A file under review is read-only, and
+there the same keys work without the prefix: `n n v`. `C-x C-q` makes the
+file writable, and the letters insert again, until `C-x C-q` once more.
 
 | Key                 | Command                                             |
 |---------------------|-----------------------------------------------------|
@@ -94,6 +96,7 @@ walk the hunks too, with no prefix.
 | `C-c _ N` `C-c _ P` | next, previous thread, across files                 |
 | `C-c _ t`           | show or hide the sidebar                            |
 | `C-c _ l`           | back to the overview                                |
+| `C-c _ k`           | close the file and go back to the overview          |
 | `C-c _ q`           | end the review                                      |
 
 `C-c _ C-h` lists the file commands, `C-h m` the whole mode, and `?` does the
