@@ -336,8 +336,7 @@ The repository has two commits and a dirty worktree touching two files."
       (diff-review--follow)
       (should (eq (window-buffer w) before))
       (should (= (length (window-list)) 1))
-      (should (buffer-live-p (get-buffer "b.txt")))
-      (should-not (buffer-local-value 'diff-review-file-mode (get-buffer "b.txt"))))))
+      (should-not (get-buffer "b.txt")))))   ; the review opened it: it goes too
 
 (ert-deftest diff-review-test-commit-review-kills-its-blobs ()
   (diff-review-test--with-repo
@@ -365,7 +364,6 @@ The repository has two commits and a dirty worktree touching two files."
     (let ((review (current-buffer)) first)
       (with-current-buffer review (diff-review--open 1))
       (setq first (window-buffer))
-      (with-current-buffer review (diff-review--open 0))
       (with-current-buffer review (diff-review--open 1))
       (should (eq (window-buffer) first))
       (with-current-buffer first
@@ -660,7 +658,7 @@ TEXT defaults to changes at lines 2 and 4."
     (diff-review-next-file)
     (let ((keys (diff-review-test--header-keys)))
       (should (equal (substring-no-properties keys)
-                     "C-c _  n next hunk · v viewed · c comment · z focus · l overview"))
+                     "C-c _  n next hunk · v viewed · c comment · z focus · l overview · k close"))
       (dolist (at '(0 4 7))                     ; C, _ and n
         (should (eq (get-text-property at 'face keys) 'help-key-binding)))
       (should (eq (get-text-property 9 'face keys) 'shadow)))))
@@ -679,7 +677,7 @@ TEXT defaults to changes at lines 2 and 4."
                       "z f" #'diff-review-toggle-focus
                       "g l" #'diff-review-overview))))))
       (should (equal (substring-no-properties (diff-review-test--header-keys))
-                     "] c next hunk · z v viewed · g c comment · z f focus · g l overview")))))
+                     "] c next hunk · z v viewed · g c comment · z f focus · g l overview · C-c _ k close")))))
 
 (ert-deftest diff-review-test-mode-help-lists-the-keys ()
   "`C-h m' has a table of the prefix keys, and renders with no prefix."
@@ -1143,6 +1141,7 @@ Redrawing after a write keeps each file's threads in that file."
   (diff-review-test--with-repo
     (diff-review-test--at-a repo)
     (let ((a (window-buffer)))
+      (set-window-buffer (split-window) a)   ; shown elsewhere: opening b leaves it open
       (diff-review--in-review (diff-review--open (diff-review--file-index "src/b.txt")))
       (with-current-buffer a
         (cl-letf (((symbol-function 'read-string-from-buffer) (lambda (_p _s) "from a")))
@@ -1160,7 +1159,7 @@ Redrawing after a write keeps each file's threads in that file."
   (diff-review-test--with-repo
     (diff-review-test--at-a repo)
     (goto-char (point-min))
-    (insert "new\n")                    ; unsaved: a is on line 2 now
+    (let ((inhibit-read-only t)) (insert "new\n"))   ; unsaved: a is on line 2 now
     (cl-letf (((symbol-function 'read-string-from-buffer) (lambda (_p _s) "on a")))
       (diff-review-comment))
     (set-buffer-modified-p nil)
@@ -1350,12 +1349,12 @@ files the worktree's own; a commit on the branch is noticed, and a rescan follow
         (should (equal diff-review--head "feature"))
         (should (equal (mapcar (lambda (f) (plist-get f :path)) diff-review--files) '("a.txt")))
         (should (equal diff-review--tip (diff-review--git "rev-parse" "feature")))
-        ;; The file is the worktree's: a real file in its tree, for xref and eglot.
+        ;; The file is the worktree's: a real file in its tree, read-only under review.
         (diff-review--open 0)
         (setq real (window-buffer))
         (with-current-buffer real
           (should diff-review-file-mode)
-          (should-not buffer-read-only)
+          (should buffer-read-only)
           (should (diff-review-test--same-file-p buffer-file-name (expand-file-name "a.txt" wt))))
         (with-current-buffer review (diff-review--set-viewed (diff-review--file 0) t))
         ;; The branch moves: the overview says so when shown, and a rescan follows.
@@ -1374,7 +1373,8 @@ files the worktree's own; a commit on the branch is noticed, and a rescan follow
           (should (equal (buffer-string) "a\nB\nc\nd\nE\n"))
           (should (equal (mapcar (lambda (h) (plist-get h :line)) diff-review--hunks) '(5))))
         (with-current-buffer review (diff-review-refresh))
-        (should (eq (window-buffer) real))        ; the worktree's file again
+        (setq real (window-buffer))              ; the worktree's file again, visited anew
+        (should (diff-review-test--same-file-p (buffer-file-name real) (expand-file-name "a.txt" wt)))
         (set-buffer review)
         (should-not diff-review--moved)
         (should-not (string-match-p "moved to" (buffer-string)))
@@ -1386,7 +1386,7 @@ files the worktree's own; a commit on the branch is noticed, and a rescan follow
           (should diff-review-file-mode)
           (should (equal (buffer-string) "a\nB\nc\nd\nE\nf\n")))
         ;; Unsaved edits in the worktree's buffer: the branch's blob shows, the edits stay.
-        (with-current-buffer real (goto-char (point-max)) (insert "edit\n"))
+        (with-current-buffer real (goto-char (point-max)) (let ((inhibit-read-only t)) (insert "edit\n")))
         (with-current-buffer review (diff-review--open 1))
         (with-current-buffer (window-buffer)
           (should diff-review-file-mode)
@@ -1581,18 +1581,19 @@ several, an error with none; a prefix always prompts; outside git, an error."
     (delete-other-windows)
     (let ((one (diff-review-test--open repo "one.json" "HEAD^" "HEAD")))
       (diff-review--open 1)
-      (let ((real (window-buffer))
-            (two (diff-review-test--open repo "two.json" "HEAD~2" "HEAD")))
-        (should (buffer-file-name real))
+      (let* ((real (window-buffer))
+             (file (buffer-file-name real))
+             (two (diff-review-test--open repo "two.json" "HEAD~2" "HEAD")))
+        (should file)
         (diff-review--open 1)
         (with-current-buffer (window-buffer)
           (should-not (eq (current-buffer) real))
           (should-not buffer-file-name)
           (should (eq diff-review--review two)))
         (should (eq (buffer-local-value 'diff-review--review real) one))
-        (with-current-buffer one (diff-review-quit))
+        (with-current-buffer one (diff-review-quit))      ; closes the file it opened
         (with-current-buffer two (diff-review--open 1))   ; free now: the real file
-        (should (eq (window-buffer) real))))))
+        (should (equal (buffer-file-name (window-buffer)) file))))))
 
 (ert-deftest diff-review-test-revision-buffers-are-the-reviews-own ()
   "Two reviews of the same head name and path keep separate revision buffers."
@@ -1659,8 +1660,9 @@ a moved tip gets a new worktree, the old one going; the last goes on quit."
       (with-current-buffer (window-buffer)
         (should buffer-read-only)
         (should (diff-review-test--same-file-p buffer-file-name (expand-file-name "src/b.txt" dir))))
-      (with-current-buffer review (diff-review--open 1))
-      (should (eq (window-buffer) file))
+      (with-current-buffer review (diff-review--open 1))   ; a.txt anew: leaving it closed it
+      (setq file (window-buffer))
+      (should (diff-review-test--same-file-p (buffer-file-name file) (expand-file-name "a.txt" dir)))
       ;; A second review of the commit gets no share of the worktree: blobs, and no removal.
       (let ((second (diff-review-test--open repo "second.json" "HEAD~2" "stale")))
         (diff-review--open 1)
