@@ -1550,6 +1550,22 @@ The files are gen/x.pb.go, gen/y.pb.go, src/b.txt and a.txt, in that order."
     (diff-review-toggle-viewed)
     (should-not (diff-review-test--viewed-paths))))
 
+(ert-deftest diff-review-test-viewed-moves-to-the-next-unviewed ()
+  "v on a file moves past viewed files to the next unviewed one, wrapping
+around, and stays when every file is viewed."
+  (diff-review-test--with-repo
+    (diff-review-test--with-gen repo)
+    (diff-review-test--goto-line-of "y.pb.go")
+    (diff-review-toggle-viewed)
+    (diff-review-test--goto-line-of "x.pb.go")
+    (diff-review-toggle-viewed)                         ; y is viewed: skipped
+    (should (equal (diff-review--index-at-point) 2))
+    (diff-review-test--goto-line-of "a.txt")
+    (diff-review-toggle-viewed)                         ; the last: wraps to b.txt
+    (should (equal (diff-review--index-at-point) 2))
+    (diff-review-toggle-viewed)                         ; every file viewed: stays
+    (should (equal (diff-review--index-at-point) 2))))
+
 (ert-deftest diff-review-test-select-regexp-then-viewed ()
   "% selects by path and v marks the selection, then clears it."
   (diff-review-test--with-repo

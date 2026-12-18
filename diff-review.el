@@ -1135,6 +1135,26 @@ The current buffer is a freshly rendered list."
                     (next-single-property-change pos 'diff-review-index))
                    pos))))
 
+(defun diff-review--unviewed-from (pos unviewed)
+  "The start of the first visible line at or after POS of a file in UNVIEWED.
+UNVIEWED is a list of indices.  Nil when there is none."
+  (while (and (setq pos (diff-review--visible-file-from pos))
+              (not (memq (get-text-property pos 'diff-review-index) unviewed)))
+    (setq pos (next-single-property-change pos 'diff-review-index)))
+  pos)
+
+(defun diff-review--goto-unviewed-after (pos)
+  "Put point on the next visible unviewed file's line after POS, wrapping.
+Point stays when no file is unviewed.  The current buffer is a freshly
+rendered list."
+  (let ((unviewed (diff-review--in-review
+                    (cl-loop for i below (length diff-review--files)
+                             unless (diff-review--viewed-p (diff-review--file i))
+                             collect i))))
+    (when-let* ((next (or (diff-review--unviewed-from pos unviewed)
+                          (diff-review--unviewed-from (point-min) unviewed))))
+      (goto-char next))))
+
 (defun diff-review--dir-at-point ()
   "The directory section on this line of a list, or nil."
   (and (derived-mode-p 'magit-section-mode)
@@ -1151,9 +1171,10 @@ The current buffer is a freshly rendered list."
     (mapcan #'diff-review--section-files (oref section children))))
 
 (defun diff-review--toggle-dir-viewed (section)
-  "Toggle the viewed marks of the files under directory SECTION, then move past it.
+  "Toggle the viewed marks of the files under directory SECTION, then move on.
 Every file is unmarked when all are viewed, else all are marked.  Point
-goes to the first visible file after the directory, or stays on it."
+goes to the next visible unviewed file after the directory, wrapping
+around, or stays on it when every file is viewed."
   (let ((line (line-number-at-pos))
         (indices (diff-review--section-files section)))
     (diff-review--in-review
@@ -1164,9 +1185,8 @@ goes to the first visible file after the directory, or stays on it."
         (message "%s %d file%s" (if flag "Viewed" "Unviewed")
                  (length files) (if (cdr files) "s" ""))))
     (goto-char (diff-review--line-start line))   ; this buffer's line: it may be the sidebar
-    (when-let* ((dir (diff-review--dir-at-point))
-                (next (diff-review--visible-file-from (oref dir end))))
-      (goto-char next))))
+    (when-let* ((dir (diff-review--dir-at-point)))
+      (diff-review--goto-unviewed-after (oref dir end)))))
 
 (defun diff-review--toggle-selected-viewed ()
   "Toggle the viewed marks of the selected files, then clear the selection.
@@ -1186,10 +1206,11 @@ stays on its line."
 
 (defun diff-review-toggle-viewed ()
   "Toggle the viewed mark of the file at point, or of the file shown.
-On a file's line in a list, point then moves to the next visible file,
-or stays on that file when it is the last.  On a directory's line, every
-file under it is marked, or unmarked when all are viewed, and point
-moves past the directory the same way.  In a list with files selected,
+On a file's line in a list, point then moves to the next visible file
+that is not viewed, wrapping around, or stays when every file is viewed.
+On a directory's line, every file under it is marked, or unmarked when
+all are viewed, and point moves on from the directory the same way.
+In a list with files selected,
 by \\<diff-review-mode-map>\\[diff-review-select-regexp] or \\[diff-review-select], it does that to the
 selected files instead, wherever point is, and clears the selection."
   (interactive)
@@ -1207,7 +1228,10 @@ selected files instead, wherever point is, and clears the selection."
                         (user-error "No file to mark"))))
           (diff-review--set-viewed file (not (diff-review--viewed-p file)))
           (diff-review--render-in-place)))
-      (when i (diff-review--goto-file-after i))))))
+      (when-let* ((pos (and i (text-property-any (point-min) (point-max)
+                                                 'diff-review-index i))))
+        (diff-review--goto-unviewed-after
+         (next-single-property-change pos 'diff-review-index)))))))
 
 ;;;; Selecting files in a list
 
