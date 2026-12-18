@@ -102,9 +102,26 @@ For `diff-review-base-functions'."
    (or (get-text-property (point) 'diff-review-forge-pullreq)
        (user-error "No pull-request here"))))
 
+(defvar-local diff-review-forge--header nil
+  "The header `diff-review-forge-header' last made, as (KEY . HEADER).
+Making it asks git about the repository, and a review renders often.")
+
+(defun diff-review-forge--forget ()
+  "Forget the header, for `diff-review-load-hook': a refresh asks again."
+  (setq diff-review-forge--header nil))
+
 (defun diff-review-forge-header ()
   "The header line naming the review's pull-request, or nil.
-For `diff-review-header-functions'."
+For `diff-review-header-functions'.  It is made once per load of the
+review: \\<diff-review-mode-map>\\[diff-review-refresh] makes it again, after a forge pull."
+  (let ((key (list diff-review--root diff-review--head diff-review--base-name)))
+    (if (equal (car diff-review-forge--header) key)
+        (cdr diff-review-forge--header)
+      (cdr (setq diff-review-forge--header
+                 (cons key (diff-review-forge--make-header)))))))
+
+(defun diff-review-forge--make-header ()
+  "The header line naming the review's pull-request, or nil."
   (when-let* ((branch diff-review--head)
               (pullreq (ignore-errors (diff-review-forge--pullreq diff-review--root branch))))
     (let* ((state (oref pullreq state))
@@ -172,9 +189,11 @@ pull-request at point.  Safe to turn on before forge loads."
   (if diff-review-forge-mode
       (progn
         (add-hook 'diff-review-base-functions #'diff-review-forge-base)
-        (add-hook 'diff-review-header-functions #'diff-review-forge-header))
+        (add-hook 'diff-review-header-functions #'diff-review-forge-header)
+        (add-hook 'diff-review-load-hook #'diff-review-forge--forget))
     (remove-hook 'diff-review-base-functions #'diff-review-forge-base)
-    (remove-hook 'diff-review-header-functions #'diff-review-forge-header))
+    (remove-hook 'diff-review-header-functions #'diff-review-forge-header)
+    (remove-hook 'diff-review-load-hook #'diff-review-forge--forget))
   (with-eval-after-load 'forge-topic (diff-review-forge--sync-menu)))
 
 (defun diff-review-forge--sync-menu ()

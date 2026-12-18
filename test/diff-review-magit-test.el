@@ -14,6 +14,7 @@
       nil t)
 (require 'magit)
 (require 'diff-review-magit)
+(require 'diff-review-forge)
 
 (defun diff-review-magit-test--fresh (form)
   "FORM's value, printed and read back, from an Emacs with this load path
@@ -250,3 +251,24 @@ selection.  Off: the section and the suffix are gone on the next refresh."
 
 (provide 'diff-review-magit-test)
 ;;; diff-review-magit-test.el ends here
+
+(ert-deftest diff-review-magit-test-forge-header-once-per-load ()
+  "The pull-request header is made once per load of the review, not per render."
+  (diff-review-test--with-repo
+    (let ((made 0))
+      (cl-letf (((symbol-function 'diff-review-forge--make-header)
+                 (lambda () (cl-incf made) "#1 the pull-request")))
+        (unwind-protect
+            (progn
+              (diff-review-forge-mode 1)
+              (delete-other-windows)
+              (diff-review-test--open repo)
+              (let ((loaded made))
+                (should (> loaded 0))
+                (should (string-match-p "#1 the pull-request" (buffer-string)))
+                (diff-review-next-file)                    ; renders again
+                (diff-review-toggle-viewed)
+                (should (= made loaded))
+                (diff-review--in-review (diff-review-refresh))
+                (should (> made loaded))))
+          (diff-review-forge-mode -1))))))

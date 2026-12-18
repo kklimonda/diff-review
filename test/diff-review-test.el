@@ -1872,6 +1872,51 @@ several, an error with none; a prefix always prompts; outside git, an error."
   (let ((default-directory repo))
     (mapcar (lambda (w) (plist-get w :path)) (diff-review--worktrees repo))))
 
+(defvar diff-review-test--noted nil
+  "The files `diff-review-test--note' saw visited.")
+
+(defun diff-review-test--note ()
+  "Note the file being visited, as a hook that asks git would."
+  (push buffer-file-name diff-review-test--noted))
+
+(ert-deftest diff-review-test-throwaway-visit-asks-git-less ()
+  "A file of a throwaway worktree is visited without VC or the hooks that
+ask git; a file of a real checkout with them."
+  (diff-review-test--with-repo
+    (diff-review-test--git "branch" "stale")               ; at two
+    (diff-review-test--git "commit" "-q" "-am" "three")    ; main moves on
+    (delete-other-windows)
+    (let ((diff-review--throwaway-hooks '(diff-review-test--note))
+          (find-file-hook (cons #'diff-review-test--note find-file-hook))
+          (diff-review-test--noted nil))
+      (diff-review-test--open repo "stale.json" "HEAD~2" "stale")
+      (setq diff-review-test--noted nil)                   ; the review's own file
+      (diff-review--open 1)                                ; a.txt, in the throwaway
+      (with-current-buffer (window-buffer)
+        (should buffer-read-only)
+        (should-not vc-mode))
+      (should-not diff-review-test--noted)
+      (diff-review-quit)
+      (diff-review-test--open repo "main.json" "HEAD~1" "main")   ; the checkout's own files
+      (setq diff-review-test--noted nil)
+      (diff-review--open 0)
+      (with-current-buffer (window-buffer)
+        (should buffer-file-name)
+        (should vc-mode))
+      (should diff-review-test--noted))))
+
+(ert-deftest diff-review-test-common-dir-asked-once ()
+  "The common git directory of a root is asked of git once."
+  (diff-review-test--with-repo
+    (let ((asked 0)
+          (process-file (symbol-function 'process-file)))
+      (cl-letf (((symbol-function 'process-file)
+                 (lambda (program &rest args)
+                   (when (member "--git-common-dir" args) (cl-incf asked))
+                   (apply process-file program args))))
+        (should (equal (diff-review--common-dir repo) (diff-review--common-dir repo))))
+      (should (= asked 1)))))
+
 (ert-deftest diff-review-test-throwaway-worktree ()
   "Commits no worktree has are checked out under review/worktrees, read-only;
 a moved tip gets a new worktree, the old one going; the last goes on quit."

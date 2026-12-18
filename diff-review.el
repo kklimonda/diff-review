@@ -316,11 +316,19 @@ files still in the review.")
     (when-let* ((top (diff-review--git-maybe "rev-parse" "--show-toplevel")))
       (file-name-as-directory (diff-review--git-path top directory)))))
 
+(defvar diff-review--common-dirs (make-hash-table :test #'equal)
+  "The common git directory of each root asked about: it never moves.")
+
 (defun diff-review--common-dir (root)
   "The git directory the worktrees of the repository at ROOT share."
-  (file-name-as-directory
-   (file-truename
-    (diff-review--git-path (diff-review--git-at root "rev-parse" "--git-common-dir") root))))
+  (let ((root (expand-file-name root)))
+    (or (gethash root diff-review--common-dirs)
+        (puthash root
+                 (file-name-as-directory
+                  (file-truename
+                   (diff-review--git-path (diff-review--git-at root "rev-parse" "--git-common-dir")
+                                          root)))
+                 diff-review--common-dirs))))
 
 (defun diff-review--worktrees (root)
   "The worktrees of the repository at ROOT, the main one first.
@@ -1027,10 +1035,15 @@ The review buffer must be current."
   (dolist (buffer (diff-review--file-buffers))
     (with-current-buffer buffer (diff-review--decorate))))
 
+(defvar diff-review-load-hook nil
+  "Run in a review buffer once the review is read and scanned, before it renders.
+Each load is a refresh: what a header function remembers goes here.")
+
 (defun diff-review--load ()
   "Read the file, scan git and render.  The buffer holds the file's text."
   (diff-review--read)
   (diff-review--scan)
+  (run-hooks 'diff-review-load-hook)
   (let ((paths (mapcar (lambda (f) (plist-get f :path)) diff-review--files)))
     (setq diff-review--selected (seq-intersection diff-review--selected paths)))
   (diff-review--render-all)
@@ -1714,11 +1727,30 @@ review buffer must be current."
       (diff-review--blob-buffer diff-review--base (plist-get file :path) (plist-get file :hash) t)
     (diff-review--blob-buffer diff-review--tip (plist-get file :path) (plist-get file :hash))))
 
+(defconst diff-review--throwaway-hooks
+  '(forge-bug-reference-setup magit-auto-revert-mode-enable-in-buffer)
+  "Hook functions a file of a throwaway worktree is visited without.
+Each asks git about the file's repository, and so does VC: a throwaway
+checkout is not one to track, and a review opens many of its files.")
+
 (defun diff-review--visit (file &optional read-only)
   "Visit FILE as `find-file-noselect' does, READ-ONLY when so: its buffer.
 An unmodified buffer the file changed under is reread without a question:
 a commit on the branch under review moves its worktree's files, and the
-review shows what git has."
+review shows what git has.  A READ-ONLY file, one of a throwaway
+worktree, is visited without VC or `diff-review--throwaway-hooks'."
+  (let ((vc-handled-backends (if read-only nil vc-handled-backends))
+        (find-file-hook (if read-only
+                            (seq-difference find-file-hook diff-review--throwaway-hooks)
+                          find-file-hook))
+        (after-change-major-mode-hook
+         (if read-only
+             (seq-difference after-change-major-mode-hook diff-review--throwaway-hooks)
+           after-change-major-mode-hook)))
+    (diff-review--visit-1 file read-only)))
+
+(defun diff-review--visit-1 (file read-only)
+  "Visit FILE, READ-ONLY when so, for `diff-review--visit'."
   (let ((buffer (find-buffer-visiting file)))
     (when (and buffer (not (buffer-modified-p buffer))
                (not (verify-visited-file-modtime buffer)))
