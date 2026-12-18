@@ -1516,6 +1516,40 @@ files the worktree's own; a commit on the branch is noticed, and a rescan follow
       (forward-line 1)
       (should (looking-at "first line\nsecond line\n\n[0-9]+ files? changed")))))
 
+(defun diff-review-test--with-gen (repo)
+  "Add gen/x.pb.go and gen/y.pb.go to REPO's index and open its review.
+The files are gen/x.pb.go, gen/y.pb.go, src/b.txt and a.txt, in that order."
+  (diff-review-test--write "gen/x.pb.go" "x\n")
+  (diff-review-test--write "gen/y.pb.go" "y\n")
+  (diff-review-test--git "add" "gen")
+  (delete-other-windows)
+  (diff-review-test--open repo))
+
+(defun diff-review-test--viewed-paths ()
+  "The paths of the review's viewed files."
+  (diff-review--in-review
+    (mapcar (lambda (f) (plist-get f :path))
+            (seq-filter #'diff-review--viewed-p (append diff-review--files nil)))))
+
+(defun diff-review-test--goto-line-of (text)
+  "Put point at the start of the first list line containing TEXT."
+  (goto-char (point-min))
+  (search-forward text)
+  (beginning-of-line))
+
+(ert-deftest diff-review-test-directory-viewed ()
+  "v on a directory marks the files under it and moves past it; again, unmarks them."
+  (diff-review-test--with-repo
+    (diff-review-test--with-gen repo)
+    (should (equal (diff-review-test--paths) '("gen/x.pb.go" "gen/y.pb.go" "src/b.txt" "a.txt")))
+    (diff-review-test--goto-line-of "gen/")
+    (diff-review-toggle-viewed)
+    (should (equal (diff-review-test--viewed-paths) '("gen/x.pb.go" "gen/y.pb.go")))
+    (should (equal (diff-review--index-at-point) 2))
+    (diff-review-test--goto-line-of "gen/")
+    (diff-review-toggle-viewed)
+    (should-not (diff-review-test--viewed-paths))))
+
 (defun diff-review-test--dwim (dir &optional picked pick)
   "Call `diff-review' in DIR, with PICK; the picker answers PICKED, or fails.
 The review shows in the selected window.
