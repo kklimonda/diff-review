@@ -1624,6 +1624,24 @@ The files are gen/x.pb.go, gen/y.pb.go, src/b.txt and a.txt, in that order."
       (diff-review-toggle-viewed)                ; the file at point: point moves one file on
       (should (equal (funcall place window) '(20 26))))))
 
+(ert-deftest diff-review-test-close-file ()
+  "C-c _ k closes the file and shows the overview, with no file current and
+point on the closed one; n then shows the next."
+  (diff-review-test--with-repo
+    (diff-review-test--with-gen repo)
+    (let ((review (current-buffer)))
+      (diff-review--open 1)                       ; gen/y.pb.go
+      (let ((file (window-buffer)))
+        (with-current-buffer file (diff-review-close-file))
+        (should-not (buffer-live-p file)))
+      (should (eq (window-buffer) review))
+      (should-not (buffer-local-value 'diff-review--index review))
+      (with-current-buffer review
+        (should (equal (diff-review--index-at-point) 1))
+        (should-not (eq (get-text-property (+ (point) 4) 'face) 'bold)))   ; its name: not current
+      (with-current-buffer review (diff-review-next-file))
+      (should (equal (buffer-local-value 'diff-review--index review) 2)))))
+
 (defun diff-review-test--dwim (dir &optional picked pick)
   "Call `diff-review' in DIR, with PICK; the picker answers PICKED, or fails.
 The review shows in the selected window.

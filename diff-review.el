@@ -239,6 +239,8 @@ Without a background of its own, it takes `diff-review-comment's.")
 (defvar-local diff-review--blobs nil "Alist of a revision buffer's name to the buffer, this review's.")
 (defvar-local diff-review--files nil "Vector of file plists, in tree order.")
 (defvar-local diff-review--index nil "Index of the file shown, or nil for none.")
+(defvar-local diff-review--closed nil
+  "Index of the file closed last, while none is shown: the walks go on from it.")
 (defvar-local diff-review--viewed nil "Hash table of path to the blob hash it was viewed at.")
 (defvar-local diff-review--selected nil
   "The paths of the files selected in the lists, for the next viewed toggle.
@@ -1087,26 +1089,31 @@ A comment on the review as a whole is drawn here, so it folds too."
   (mouse-set-point event)
   (diff-review-open-at-point))
 
+(defun diff-review--from-index ()
+  "The file the walks start from: the one shown, else the one closed last.
+The review buffer must be current."
+  (or diff-review--index diff-review--closed))
+
 (defun diff-review-next-file ()
   "Show the next file."
   (interactive)
   (diff-review--in-review
-    (diff-review--open (if diff-review--index
-                           (min (1- (length diff-review--files)) (1+ diff-review--index))
-                         0))))
+    (let ((from (diff-review--from-index)))
+      (diff-review--open (if from (min (1- (length diff-review--files)) (1+ from)) 0)))))
 
 (defun diff-review-previous-file ()
   "Show the previous file."
   (interactive)
   (diff-review--in-review
-    (diff-review--open (if diff-review--index (max 0 (1- diff-review--index)) 0))))
+    (let ((from (diff-review--from-index)))
+      (diff-review--open (if from (max 0 (1- from)) 0)))))
 
 (defun diff-review-next-unviewed ()
   "Show the next file that is not viewed, wrapping around."
   (interactive)
   (diff-review--in-review
     (let* ((n (length diff-review--files))
-           (from (or diff-review--index -1))
+           (from (or (diff-review--from-index) -1))
            (i (cl-loop for k from 1 to n
                        for j = (mod (+ from k) n)
                        unless (diff-review--viewed-p (diff-review--file j))
@@ -1298,15 +1305,25 @@ The threads say which; the verdict holds until the head moves past that commit."
 
 (defun diff-review-close-file ()
   "Close this file's buffer and show the overview in its window.
-A file with unsaved edits is only taken out of the review."
+A file with unsaved edits is only taken out of the review.  No file is
+the review's current one then; the overview's point is on the one closed."
   (interactive)
   (let ((buffer (current-buffer)))
     (unless (bound-and-true-p diff-review-file-mode)
       (user-error "Not in a file under review"))
     (diff-review--in-review
-      (diff-review--show-in-main (current-buffer))
-      (cl-pushnew buffer diff-review--created)   ; closing it is asked for
-      (diff-review--drop buffer))))
+      (let ((i diff-review--index))
+        (diff-review--show-in-main (current-buffer))
+        (cl-pushnew buffer diff-review--created)   ; closing it is asked for
+        (diff-review--drop buffer)
+        ;; No file is shown now; the overview's point stays on the one closed.
+        (setq diff-review--closed i
+              diff-review--index nil)
+        (diff-review--render-all)
+        (when-let* ((pos (and i (text-property-any (point-min) (point-max) 'diff-review-index i))))
+          (goto-char pos)
+          (dolist (window (get-buffer-window-list nil nil t))
+            (set-window-point window pos)))))))
 
 (defun diff-review-quit ()
   "End the review: its buffer, sidebar and decorations go, as does what it showed."
@@ -1864,7 +1881,8 @@ review buffer must be current."
 Returns its buffer.  The review buffer must be current."
   (unless (< -1 i (length diff-review--files))
     (user-error "The review has no files"))
-  (setq diff-review--index i)
+  (setq diff-review--index i
+        diff-review--closed nil)
   (let* ((file (diff-review--file i))
          (path (plist-get file :path))
          (buffer (diff-review--file-buffer file)))
