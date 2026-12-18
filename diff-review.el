@@ -2519,26 +2519,28 @@ as in a read-only file under review, that is the key shown."
   "Move to where HUNK starts, near the top of the window."
   (diff-review--goto-line (diff-review--hunk-line hunk)))
 
-(defun diff-review-next-hunk ()
-  "Go to the next hunk, continuing into the next file."
-  (interactive)
+(defun diff-review--next-hunk (across)
+  "Go to the next hunk; past the last, into the next file when ACROSS."
   (let* ((line (line-number-at-pos))
          (next (seq-find (lambda (h) (> (diff-review--hunk-line h) line))
                          diff-review--hunks)))
     (cond (next (diff-review--goto-hunk next))
+          ((not across)
+           (message "Last hunk of this file; %s marks it viewed and moves on"
+                    (substitute-command-keys "\\[diff-review-viewed-and-next]")))
           (t (let ((i (diff-review--this-index)))
                (diff-review--in-review
                  (if (< i (1- (length diff-review--files)))
                      (diff-review--open (1+ i))
                    (message "Last hunk of the last file"))))))))
 
-(defun diff-review-previous-hunk ()
-  "Go to the previous hunk, continuing into the previous file."
-  (interactive)
+(defun diff-review--previous-hunk (across)
+  "Go to the previous hunk; past the first, into the previous file when ACROSS."
   (let* ((line (line-number-at-pos))
          (prev (seq-find (lambda (h) (< (diff-review--hunk-line h) line))
                          (reverse diff-review--hunks))))
     (cond (prev (diff-review--goto-hunk prev))
+          ((not across) (message "First hunk of this file"))
           (t (let ((i (diff-review--this-index)))
                (diff-review--in-review
                  (if (> i 0)
@@ -2547,6 +2549,18 @@ as in a read-only file under review, that is the key shown."
                        (when diff-review--hunks
                          (diff-review--goto-hunk (car (last diff-review--hunks)))))
                    (message "First hunk of the first file"))))))))
+
+(defun diff-review-next-hunk ()
+  "Go to the next hunk of this file.
+The file is left by marking it viewed, with \\[diff-review-viewed-and-next], or
+by `next-error', which walks on into the next file."
+  (interactive)
+  (diff-review--next-hunk nil))
+
+(defun diff-review-previous-hunk ()
+  "Go to the previous hunk of this file."
+  (interactive)
+  (diff-review--previous-hunk nil))
 
 (defun diff-review-viewed-and-next ()
   "Mark this file viewed and show the next unviewed one."
@@ -2584,7 +2598,7 @@ RESET starts from the first hunk of the file."
             (setq n (max 0 (1- n))))
           (dotimes (_ (abs n))
             (with-current-buffer (window-buffer)   ; a step into another file shows it there
-              (if (< n 0) (diff-review-previous-hunk) (diff-review-next-hunk)))))
+              (if (< n 0) (diff-review--previous-hunk t) (diff-review--next-hunk t)))))
       (diff-review--in-review (diff-review--open diff-review--index)))))
 
 (defun diff-review--set (var value)
@@ -2653,7 +2667,7 @@ A revert does that: nothing of the review stays behind in the buffer."
 (define-minor-mode diff-review-file-mode
   "Review decorations and keys in a file of a review.
 \\<diff-review-file-mode-map>\\[diff-review-next-hunk] and \\[diff-review-previous-hunk] walk the
-hunks, across files.  \\[diff-review-viewed-and-next] marks the file viewed and
+hunks of the file.  \\[diff-review-viewed-and-next] marks the file viewed and
 moves on, \\[diff-review-toggle-focus] folds the unchanged lines,
 \\[diff-review-toggle-inline-removed] hides the removed lines,
 \\[diff-review-toggle-sidebar] shows or hides the sidebar,
@@ -2664,7 +2678,7 @@ moves on, \\[diff-review-toggle-focus] folds the unchanged lines,
 thread at point, \\[diff-review-toggle-resolved] resolves it, \\[diff-review-delete-comment] deletes it,
 \\[diff-review-next-comment] and \\[diff-review-previous-comment] walk the threads, across files,
 and \\[diff-review-toggle-threads] opens them all, or only the one at point again.
-\\<global-map>\\[next-error] and \\[previous-error] walk the hunks too.  With `repeat-mode'
+\\<global-map>\\[next-error] and \\[previous-error] walk the hunks too, across files.  With `repeat-mode'
 the prefix is needed once, for a run of these keys.  While the buffer is
 read-only the keys work without the prefix too; \\[read-only-mode] makes it
 writable, and back.

@@ -77,14 +77,15 @@ clears it: `% \.pb\.go$ RET v` marks the generated files viewed.
 
 In a file, the commands sit under one prefix, `C-c _` by default, so the
 major mode keeps its own keys. With `repeat-mode` the prefix is typed once:
-`C-c _ n n v` walks two hunks and marks the file viewed. `M-g n` and `M-g p`
-walk the hunks too, with no prefix. A file under review is read-only, and
+`C-c _ n n v` walks two hunks and marks the file viewed. The hunk keys stay
+in the file: `v` moves on. `M-g n` and `M-g p` walk the hunks too, with no
+prefix, and on into the next or previous file. A file under review is read-only, and
 there the same keys work without the prefix: `n n v`. `C-x C-q` makes the
 file writable, and the letters insert again, until `C-x C-q` once more.
 
 | Key                 | Command                                             |
 |---------------------|-----------------------------------------------------|
-| `C-c _ n` `C-c _ p` | next, previous hunk, across files                   |
+| `C-c _ n` `C-c _ p` | next, previous hunk of the file                     |
 | `C-c _ v`           | mark viewed and show the next unviewed              |
 | `C-c _ z`           | fold the unchanged lines                            |
 | `C-c _ d`           | show or hide the removed lines                      |

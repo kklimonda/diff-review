@@ -374,7 +374,8 @@ The repository has two commits and a dirty worktree touching two files."
                               (overlays-in (point-min) (point-max))))))))
 
 (ert-deftest diff-review-test-previous-hunk-lands-on-the-last-hunk ()
-  "Walking back into a file lands on its last hunk, not its first."
+  "p and n stay in the file; the walk across files, as `next-error' takes it,
+lands on the previous file's last hunk, not its first."
   (diff-review-test--with-repo
     (diff-review-test--write "a.txt" "a\nB\nc\nd\ne\nf\ng\n")   ; hunks at 2 and 4, end at 7
     (diff-review-test--write "c.txt" "c\n")
@@ -386,9 +387,14 @@ The repository has two commits and a dirty worktree touching two files."
     (with-current-buffer (window-buffer)
       (should-not (seq-some (lambda (h) (< (diff-review--hunk-line h) (line-number-at-pos)))
                             diff-review--hunks))
-      (diff-review-previous-hunk))
+      (diff-review-previous-hunk)                 ; the first hunk: stays
+      (should (eq (window-buffer) (current-buffer)))
+      (diff-review--previous-hunk t))
     (with-current-buffer (window-buffer)
       (should (equal (plist-get (diff-review--in-review (diff-review--file)) :path) "a.txt"))
+      (should (= (line-number-at-pos) 4))
+      (diff-review-next-hunk)                     ; the last hunk: stays
+      (should (eq (window-buffer) (current-buffer)))
       (should (= (line-number-at-pos) 4)))))
 
 (ert-deftest diff-review-test-hook-lives-with-the-reviews ()
